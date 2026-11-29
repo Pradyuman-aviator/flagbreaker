@@ -76,6 +76,14 @@ webhook:
   enabled: true
   port: 8082
 
+dashboard:
+  # A read-only web page of every FlagGuard: the flag, whether it is on, the
+  # phase, the mode, request readings and the timeline. Off by default; it has
+  # no login, so reach it with a port-forward rather than exposing it:
+  #   kubectl port-forward -n <namespace> deploy/<release> 8091:8083
+  enabled: false
+  port: 8083
+
 # Pods, ReplicaSets and workloads are cached cluster-wide (without managed
 # fields). Raise the limit on clusters with many thousands of pods.
 resources:

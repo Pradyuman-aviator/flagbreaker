@@ -38,6 +38,7 @@ FLAGSMITH_RELEASE="flagsmith"
 API_PORT="${API_PORT:-8000}" # Flagsmith API
 UI_PORT="${UI_PORT:-8080}"   # Flagsmith dashboard
 APP_PORT="${APP_PORT:-8090}" # the demo shop's page
+DASHBOARD_PORT="${DASHBOARD_PORT:-8091}" # Flagbreaker's dashboard, through dashboard.sh
 API_URL="http://localhost:${API_PORT}"
 UI_URL="http://localhost:${UI_PORT}"
 APP_URL="http://localhost:${APP_PORT}"

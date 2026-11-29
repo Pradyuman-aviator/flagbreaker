@@ -1,0 +1,421 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flagbreaker: a circuit breaker for Flagsmith flags on Kubernetes</title>
+<meta name="description" content="When a workload breaks right after a Flagsmith flag is switched on, Flagbreaker reports it to Feature Health, switches the flag off, restarts the crashed pods and confirms the recovery on the cluster.">
+<meta property="og:title" content="Flagbreaker">
+<meta property="og:description" content="A circuit breaker for Flagsmith flags on Kubernetes. Open source, built on self-hosted Flagsmith.">
+<meta property="og:type" content="website">
+<meta name="theme-color" content="#03190d">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='6' y='2' width='20' height='28' rx='3' fill='%230a3d22'/%3E%3Crect x='11' y='16' width='10' height='10' rx='2' fill='%23ff7a6b'/%3E%3Ccircle cx='16' cy='9' r='2.5' fill='%2322d672'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300..800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --deep:#03190d;--mask:#052814;--mask-2:#0a3d22;
+  --trace:#22d672;--trace-hi:#5cf29b;--trace-dim:#1f7a46;--copper:#d9a35a;
+  --silk:#eef7f1;--silk-2:#b7d3c3;--silk-3:#7fa592;--fail:#ff7a6b;
+  --font:'Outfit',system-ui,sans-serif;--mono:'JetBrains Mono',ui-monospace,monospace;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{margin:0;font-family:var(--font);font-size:18px;line-height:1.55;color:var(--silk);background-color:var(--deep);
+  background-image:radial-gradient(1200px 800px at 30% -10%,#0d4a28 0%,transparent 70%),radial-gradient(900px 700px at 90% 40%,rgba(13,74,40,.55) 0%,transparent 70%),radial-gradient(1000px 800px at 10% 75%,rgba(13,74,40,.45) 0%,transparent 70%);
+  -webkit-font-smoothing:antialiased}
+a{color:inherit}
+:focus-visible{outline:2px solid var(--trace-hi);outline-offset:3px;border-radius:8px}
+.wrap{width:min(1180px,calc(100% - 40px));margin:0 auto}
+.skip{position:absolute;left:-999px}.skip:focus{left:16px;top:16px;background:var(--mask);padding:8px 12px;z-index:30}
+code{font-family:var(--mono);font-size:.86em;color:var(--trace-hi)}
+
+/* nav */
+.nav{position:sticky;top:0;z-index:20;backdrop-filter:blur(14px) saturate(140%);-webkit-backdrop-filter:blur(14px) saturate(140%);
+  background:linear-gradient(to bottom,rgba(3,24,13,.82),rgba(3,24,13,.55));border-bottom:1px solid rgba(34,214,114,.14)}
+.nav .wrap{display:flex;align-items:center;gap:28px;height:68px}
+.brand{display:flex;align-items:center;gap:12px;font-weight:650;font-size:21px;letter-spacing:-.01em;text-decoration:none}
+.brand svg{width:24px;height:32px}
+.nav-links{display:flex;gap:22px;margin-left:auto;font-size:15px}
+.nav-links a{text-decoration:none;color:var(--silk-2)}.nav-links a:hover{color:var(--silk)}
+@media (max-width:860px){.nav-links a:not(.gh){display:none}}
+
+/* liquid glass buttons */
+.liquid{--x:50%;--y:50%;position:relative;isolation:isolate;display:inline-flex;align-items:center;gap:10px;padding:14px 24px;border-radius:999px;
+  border:1px solid rgba(238,247,241,.22);
+  background:radial-gradient(120px 80px at var(--x) var(--y),rgba(92,242,155,.35),transparent 70%),linear-gradient(180deg,rgba(238,247,241,.16),rgba(238,247,241,.04) 55%,rgba(34,214,114,.08));
+  backdrop-filter:blur(16px) saturate(170%);-webkit-backdrop-filter:blur(16px) saturate(170%);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.35),inset 0 -10px 22px rgba(34,214,114,.14),0 10px 30px rgba(0,0,0,.35);
+  color:var(--silk);font:600 16px/1 var(--font);text-decoration:none;cursor:pointer;overflow:hidden;
+  transition:transform .25s cubic-bezier(.3,1.6,.5,1)}
+.liquid::after{content:'';position:absolute;inset:1px;border-radius:inherit;z-index:-1;background:linear-gradient(105deg,transparent 30%,rgba(255,255,255,.18) 45%,transparent 60%);transform:translateX(-120%);transition:transform .9s cubic-bezier(.2,.8,.2,1)}
+.liquid:hover{transform:scale(1.035)}.liquid:hover::after{transform:translateX(120%)}
+.liquid:active{transform:scale(1.06,.92)}
+.liquid.primary{border-color:rgba(160,255,200,.7);color:#02150b;
+  background:radial-gradient(140px 90px at var(--x) var(--y),rgba(255,255,255,.28),transparent 70%),linear-gradient(180deg,rgba(120,250,175,.92),rgba(34,214,114,.78) 60%,rgba(25,195,154,.82))}
+.liquid svg{width:18px;height:18px;flex:none}
+
+/* hero */
+.hero{position:relative;overflow:hidden;border-bottom:1px solid rgba(34,214,114,.12)}
+.hero-bg{position:absolute;inset:0;width:100%;height:100%}
+.hero-glow{position:absolute;inset:0;background:radial-gradient(560px 340px at 30% 48%,rgba(34,214,114,.2),transparent 70%);pointer-events:none}
+.hero .wrap{position:relative;z-index:2;display:grid;grid-template-columns:1.1fr 1fr;gap:56px;align-items:center;padding:96px 0 110px}
+.hero-copy{position:relative}
+.hero-copy::before{content:'';position:absolute;inset:-12% -8%;z-index:-1;background:radial-gradient(closest-side,rgba(2,21,11,.86),rgba(2,21,11,.5) 60%,transparent);filter:blur(8px)}
+.pills{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:26px}
+.pill{display:inline-flex;align-items:center;gap:10px;padding:7px 16px 7px 12px;border-radius:999px;border:1.5px solid var(--trace);background:rgba(6,40,20,.6);font-weight:500;font-size:15px}
+.pill i{width:8px;height:8px;border-radius:50%;background:var(--trace);box-shadow:0 0 10px var(--trace)}
+h1{font-size:clamp(40px,5.6vw,72px);font-weight:700;letter-spacing:-.03em;line-height:1.02;margin:0 0 22px}
+h1 em{font-style:normal;color:var(--trace-hi)}
+.lede{font-size:clamp(18px,1.6vw,21px);color:var(--silk-2);max-width:34em;margin:0 0 32px}
+.ctas{display:flex;gap:14px;flex-wrap:wrap}
+.hero-note{margin-top:18px;font-size:14px;color:var(--silk-3)}
+
+/* the breaker window */
+.window{border-radius:18px;overflow:hidden;background:rgba(2,16,9,.82);border:1px solid rgba(34,214,114,.22);box-shadow:0 30px 80px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.05);transition:border-color .3s,box-shadow .3s}
+.window[data-state=tripped]{border-color:rgba(255,122,107,.6);box-shadow:0 0 0 1px rgba(255,122,107,.25),0 30px 80px rgba(80,0,0,.4)}
+.titlebar{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid rgba(34,214,114,.14);font-size:14px;color:var(--silk-2)}
+.dots{display:flex;gap:6px}.dots i{width:11px;height:11px;border-radius:50%;background:#234a35;display:block}
+.titlebar .grow{flex:1;font-family:var(--mono);font-size:12.5px;color:var(--silk-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chip{font:600 12px var(--mono);padding:3px 10px;border-radius:999px;border:1px solid rgba(34,214,114,.35);color:var(--trace-hi);flex:none}
+.window[data-state=tripped] .chip{color:var(--fail);border-color:rgba(255,122,107,.55);background:rgba(255,122,107,.12)}
+.window[data-state=ok] .chip{color:var(--silk);background:rgba(34,214,114,.2)}
+.breaker{display:grid;grid-template-columns:78px 1fr;gap:22px;align-items:center;padding:22px 20px 18px}
+.slot{position:relative;width:78px;height:124px;border-radius:12px;background:var(--mask);border:1px solid rgba(34,214,114,.3);box-shadow:inset 0 3px 10px rgba(0,0,0,.55)}
+.lever{position:absolute;left:9px;right:9px;height:50px;top:9px;border-radius:9px;background:linear-gradient(180deg,#78fab0,#22d672);
+  transition:top .45s cubic-bezier(.6,-.3,.4,1.4),background .3s;box-shadow:0 3px 0 rgba(0,0,0,.35),0 0 18px rgba(34,214,114,.35)}
+.lever::after{content:"";position:absolute;left:12px;right:12px;top:50%;height:4px;margin-top:-2px;background:rgba(255,255,255,.55);border-radius:2px}
+.window[data-state=tripped] .lever{top:63px;background:linear-gradient(180deg,#ff8f82,#c8372c);box-shadow:0 3px 0 rgba(0,0,0,.35),0 0 18px rgba(255,122,107,.4)}
+.state{font-weight:700;font-size:30px;line-height:1;letter-spacing:-.02em}
+.state small{display:block;font:400 15px/1.4 var(--font);color:var(--silk-2);margin-top:8px;letter-spacing:0}
+.window[data-state=tripped] .state{color:var(--fail)}
+.window[data-state=ok] .state{color:var(--trace-hi)}
+ol.log{list-style:none;margin:0;padding:14px 18px 6px;border-top:1px solid rgba(34,214,114,.14);font:400 12.5px/1.5 var(--mono);min-height:14.5em}
+ol.log li{display:grid;grid-template-columns:5.6em 1fr;gap:8px;padding:3px 0;opacity:0;transform:translateY(4px);transition:opacity .3s,transform .3s;color:var(--silk-2)}
+ol.log li.on{opacity:1;transform:none}
+ol.log time{color:var(--silk-3)}
+ol.log li.bad span{color:var(--fail)}ol.log li.good span{color:var(--trace-hi)}
+.replay{margin:0 18px 16px;font:500 13px var(--font);background:none;color:var(--silk-2);border:1px solid rgba(238,247,241,.2);padding:6px 14px;border-radius:999px;cursor:pointer}
+.replay:hover{color:var(--silk);border-color:rgba(92,242,155,.6)}
+
+/* sections */
+section{padding:104px 0;position:relative}
+.eyebrow{font:600 13px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--trace-hi);margin:0 0 14px}
+h2{font-size:clamp(32px,4.2vw,52px);font-weight:650;letter-spacing:-.02em;line-height:1.08;margin:0 0 18px;max-width:20ch}
+.intro{color:var(--silk-2);max-width:62ch;margin:0 0 48px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:28px}
+.card{border-radius:16px;padding:26px;background:rgba(2,16,9,.6);border:1px solid rgba(34,214,114,.18)}
+.card h3{margin:0 0 8px;font-size:21px;font-weight:600}
+.card p{margin:0;color:var(--silk-2);font-size:16.5px}
+
+/* flagsmith uses */
+.uses{display:grid;grid-template-columns:repeat(3,1fr);gap:34px}
+.use h3{font-size:19px;margin:0 0 10px;font-weight:600;display:flex;align-items:center;gap:10px}
+.use h3 span{width:10px;height:10px;border-radius:50%;background:var(--trace);box-shadow:0 0 12px var(--trace);flex:none}
+.use p{margin:0;color:var(--silk-2);font-size:16px;padding-bottom:22px;border-bottom:1px solid rgba(34,214,114,.12)}
+
+/* loop */
+.loop{display:grid;grid-template-columns:repeat(5,1fr)}
+.stage{padding-right:16px}
+.stage-node{display:flex;align-items:center;gap:12px;margin-bottom:18px}
+.stage-dot{width:42px;height:42px;border-radius:50%;display:grid;place-items:center;border:2px solid var(--trace);background:var(--mask);font-weight:650;color:var(--trace-hi);flex:none}
+.stage-line{flex:1;height:2px;background:linear-gradient(90deg,var(--trace),rgba(34,214,114,.15))}
+.stage h3{margin:0 0 8px;font-size:21px;font-weight:600}
+.stage p{margin:0;color:var(--silk-2);font-size:15.5px}
+
+/* incidents */
+.incidents{display:grid;gap:26px}
+.incident{display:grid;grid-template-columns:280px 1fr;gap:28px;align-items:start}
+.incident h3{font-size:21px;font-weight:600;margin:0 0 6px}
+.incident p{margin:0;color:var(--silk-2);font-size:16px}
+pre{margin:0;border-radius:14px;background:rgba(0,0,0,.45);border:1px solid rgba(34,214,114,.22);color:var(--silk);padding:18px 20px;overflow-x:auto;font:400 13.5px/1.7 var(--mono)}
+.incident pre{white-space:pre-wrap}
+pre .t,pre .c{color:var(--silk-3)}pre .r{color:var(--fail)}pre .g{color:var(--trace-hi)}pre .p{color:var(--trace-hi)}
+
+/* dashboard */
+.shot{margin:0;border-radius:18px;overflow:hidden;border:1px solid rgba(34,214,114,.22);box-shadow:0 30px 80px rgba(0,0,0,.45)}
+.shot img{display:block;width:100%;height:auto}
+.shot figcaption{padding:12px 16px;font-size:14.5px;color:var(--silk-2);background:rgba(2,16,9,.8)}
+
+/* steps */
+ol.steps{counter-reset:s;list-style:none;padding:0;margin:0;display:grid;gap:24px;max-width:860px}
+ol.steps li{counter-increment:s;display:grid;grid-template-columns:44px 1fr;gap:16px}
+ol.steps li::before{content:counter(s);width:42px;height:42px;border-radius:50%;display:grid;place-items:center;border:2px solid var(--trace);background:var(--mask);font-weight:650;color:var(--trace-hi)}
+ol.steps p{margin:6px 0 10px;color:var(--silk-2)}
+
+/* proof */
+.facts{display:grid;grid-template-columns:repeat(4,1fr);gap:36px}
+.fact .num{font-size:clamp(48px,6vw,76px);font-weight:700;letter-spacing:-.03em;line-height:1}
+.fact .num small{font-size:.42em;color:var(--trace-hi);margin-left:4px}
+.fact p{color:var(--silk-2);margin:12px 0 0;font-size:16px}
+.video{aspect-ratio:16/9;width:100%;border:0;border-radius:18px;margin-top:48px;background:rgba(0,0,0,.4)}
+
+footer{padding:56px 0 70px;border-top:1px solid rgba(34,214,114,.14);color:var(--silk-3);font-size:15px}
+footer .wrap{display:flex;gap:24px;align-items:center;flex-wrap:wrap;justify-content:space-between}
+footer nav{display:flex;gap:20px}
+
+.hero .wrap>*,.two>*,.incident>*,ol.steps li>*,.uses>*,.facts>*{min-width:0}
+@media (max-width:960px){
+  .hero .wrap,.two,.incident{grid-template-columns:1fr}
+  .hero .wrap{gap:44px;padding:64px 0 80px}
+  .uses{grid-template-columns:1fr 1fr}
+  .loop{grid-template-columns:1fr;gap:22px}.stage-line{display:none}
+  .facts{grid-template-columns:1fr 1fr}
+}
+@media (max-width:600px){.uses,.facts{grid-template-columns:1fr}section{padding:76px 0}.state{font-size:24px}}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.lever,ol.log li,.liquid,.liquid::after{transition:none}.signal{animation:none!important;display:none}}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<nav class="nav" aria-label="Main"><div class="wrap">
+  <a class="brand" href="#" aria-label="Flagbreaker home">
+    <svg viewBox="0 0 96 128" aria-hidden="true"><rect width="96" height="128" rx="14" fill="#0a3d22"/><rect x="14" y="14" width="68" height="100" rx="8" fill="#052814"/><rect x="22" y="62" width="52" height="44" rx="6" fill="#ff7a6b"/><circle cx="48" cy="34" r="7" fill="#22d672"/></svg>
+    Flagbreaker
+  </a>
+  <div class="nav-links">
+    <a href="#flagsmith">Flagsmith</a>
+    <a href="#how">How it works</a>
+    <a href="#incidents">Incidents</a>
+    <a href="#dashboard">Dashboard</a>
+    <a href="#install">Install</a>
+    <a class="gh" href="https://github.com/Pradyuman-aviator/flagbreaker">GitHub</a>
+  </div>
+</div></nav>
+
+<main id="main">
+<header class="hero">
+  <svg class="hero-bg" id="traces" aria-hidden="true"></svg>
+  <div class="hero-glow"></div>
+  <div class="wrap">
+    <div class="hero-copy">
+      <div class="pills"><span class="pill"><i></i>Self-hosted Flagsmith</span><span class="pill"><i></i>Kubernetes operator</span><span class="pill"><i></i>Apache-2.0</span></div>
+      <h1>A circuit breaker for <em>Flagsmith flags</em></h1>
+      <p class="lede">When a workload breaks right after a flag is switched on, Flagbreaker reports it to Flagsmith Feature Health, switches the flag off, restarts the crashed pods and confirms on the cluster that the workload recovered.</p>
+      <div class="ctas">
+        <a class="liquid primary" href="https://github.com/Pradyuman-aviator/flagbreaker#try-it-in-8-minutes">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4l14 8-14 8z"/></svg>Run the demo</a>
+        <a class="liquid" href="#install">Install with Helm</a>
+      </div>
+      <p class="hero-note">One command brings up kind, Flagsmith 2.295.2, Flagbreaker and a demo shop.</p>
+    </div>
+
+    <div class="window" id="unit" data-state="armed" aria-labelledby="unit-title">
+      <div class="titlebar"><div class="dots"><i></i><i></i><i></i></div><span class="grow" id="unit-title">shop/checkout-new-pricing · a real run</span><span class="chip" id="chip">Armed</span></div>
+      <div class="breaker">
+        <div class="slot" aria-hidden="true"><div class="lever"></div></div>
+        <div class="state" id="state" aria-live="polite">Armed<small>Watching new_pricing and 2 pods</small></div>
+      </div>
+      <ol class="log" id="log">
+        <li><time>13:05:17</time><span>new_pricing was switched on in Production by admin@flagbreaker.local</span></li>
+        <li class="bad"><time>13:05:19</time><span>1 of 2 pods started failing 2s after the switch-on</span></li>
+        <li class="good"><time>13:05:19</time><span>Switched new_pricing off: the environment default and 1 segment override</span></li>
+        <li class="good"><time>13:05:19</time><span>Restarted 1 crashed pod, so it reads the flag again now</span></li>
+        <li class="good"><time>13:05:42</time><span>Verified recovery: 2 of 2 pods ready with no new crashes for 22s</span></li>
+      </ol>
+      <button class="replay" id="replay" type="button">Replay the incident</button>
+    </div>
+  </div>
+</header>
+
+<section aria-labelledby="why"><div class="wrap">
+  <p class="eyebrow">The gap</p>
+  <h2 id="why">A flag flip changes production without a deploy</h2>
+  <p class="intro">Google's SRE book finds that <a href="https://sre.google/sre-book/introduction/">roughly 70% of outages come from changes</a> to a live system. A flag flip is one of those changes, and the tools that guard deploys never see it.</p>
+  <div class="two">
+    <div class="card"><h3>Rollout tools can't see it</h3><p>Argo Rollouts and Flagger watch new ReplicaSets. A flag flip creates none, so a bad flag stays on until a person notices.</p></div>
+    <div class="card"><h3>Flagsmith records, but acts only inside a pipeline</h3><p>Feature Health marks a flag Unhealthy. Only a Release Pipeline stage (a closed beta) switches it off, and only while the flag waits in that stage. A flag switched on by hand stays on.</p></div>
+  </div>
+</div></section>
+
+<section id="flagsmith" aria-labelledby="fs"><div class="wrap">
+  <p class="eyebrow">Built on open-source Flagsmith</p>
+  <h2 id="fs">Every decision starts and ends in Flagsmith</h2>
+  <p class="intro">The demo runs Flagsmith 2.295.2 from its official Helm chart and sets everything up through its API: organisation, project, flags, a segment, two Feature Health providers and a signed webhook. No clicks.</p>
+  <div class="uses">
+    <div class="use"><h3><span></span>Flags and segment overrides</h3><p>Switches off the environment default and every segment override that is on, in one versioned change through <code>/api/__future__</code>, then reads it back.</p></div>
+    <div class="use"><h3><span></span>Remote config values</h3><p>When a new value breaks the workload, puts the previous value back and leaves the flag on.</p></div>
+    <div class="use"><h3><span></span>Feature Health provider</h3><p>Reports Unhealthy and Healthy with the incident timeline, failing pods and request counts, shown in the flag's Health tab.</p></div>
+    <div class="use"><h3><span></span>Feature Health actuator</h3><p>Trips on other providers' alerts, such as Grafana, and waits for them to clear. A person's Dismiss counts as an acknowledgement.</p></div>
+    <div class="use"><h3><span></span>Signed webhooks</h3><p>Reads <code>FLAG_UPDATED</code> events, checked with HMAC-SHA256, to learn exactly when a flag changed and who changed it.</p></div>
+    <div class="use"><h3><span></span>Settings as flags</h3><p><code>flagbreaker_enabled</code>, <code>flagbreaker_mode</code> and <code>flagbreaker_policy</code>, read with the official Go SDK. It only watches until you say act, and never gets around change requests.</p></div>
+  </div>
+</div></section>
+
+<section id="how" aria-labelledby="hw"><div class="wrap">
+  <p class="eyebrow">The loop</p>
+  <h2 id="hw">From a flag flip to a verified recovery</h2>
+  <p class="intro">Each step lands in the guard's timeline, in Kubernetes Events, in Prometheus metrics and in Flagsmith's Health tab.</p>
+  <div class="loop">
+    <div class="stage"><div class="stage-node"><div class="stage-dot">1</div><div class="stage-line"></div></div><h3>Notice</h3><p>A signed webhook says who changed the flag and when; polling every 5s backs it up.</p></div>
+    <div class="stage"><div class="stage-node"><div class="stage-dot">2</div><div class="stage-line"></div></div><h3>Watch</h3><p>Pods, ReplicaSets and, if asked, each pod's request counter.</p></div>
+    <div class="stage"><div class="stage-node"><div class="stage-dot">3</div><div class="stage-line"></div></div><h3>Decide</h3><p>One pure function: was it fine before, did it break after, was there a deploy, which mode applies.</p></div>
+    <div class="stage"><div class="stage-node"><div class="stage-dot">4</div><div class="stage-line"></div></div><h3>Act</h3><p>Switch off or put the value back, confirm it, report Unhealthy, restart crashed pods.</p></div>
+    <div class="stage"><div class="stage-node"><div class="stage-dot">5</div></div><h3>Verify</h3><p>Every pod ready with no crash, requests fine, no alert firing. Then Healthy.</p></div>
+  </div>
+</div></section>
+
+<section id="incidents" aria-labelledby="inc"><div class="wrap">
+  <p class="eyebrow">Recorded, not typed</p>
+  <h2 id="inc">Three incidents from a green CI run</h2>
+  <p class="intro">Every push runs these on a fresh kind cluster with self-hosted Flagsmith. The timelines are copied from the run's output.</p>
+  <div class="incidents">
+    <div class="incident">
+      <div><h3>Pods crash</h3><p><code>new_pricing</code> makes the shop exit. The flag is switched off and the pods are restarted.</p></div>
+<pre><span class="t">13:05:17</span>  new_pricing was switched on in Production by admin@flagbreaker.local
+<span class="t">13:05:19</span>  <span class="r">Deployment shop/checkout: 1 of 2 pods started failing 2s after the switch-on</span>
+<span class="t">13:05:19</span>  Switched new_pricing off in Production (its environment default and 1 segment override)
+<span class="t">13:05:19</span>  Restarted 1 crashed pod
+<span class="t">13:05:42</span>  <span class="g">Verified recovery: all 2 pods ready with no new crashes for 22s</span></pre>
+    </div>
+    <div class="incident">
+      <div><h3>A bad config value</h3><p><code>checkout_config</code> gets a tax rate the shop can't parse. The previous value goes back; the flag stays on.</p></div>
+<pre>checkout_config's value was changed, from {"tax_rate": 0.08} to {"tax_rate": "8%"}
+<span class="r">Deployment shop/checkout: 2 of 2 pods started failing 1s after the value changed</span>
+Put checkout_config's previous value back: {"tax_rate": 0.08}
+Restarted 2 crashed pods
+<span class="g">Verified recovery: all 2 pods ready for 23s. Recovered 25s after the value went back</span></pre>
+    </div>
+    <div class="incident">
+      <div><h3>Requests fail, pods stay up</h3><p><code>new_payments</code> fails every payment while every pod stays ready. Flagbreaker reads each pod's request counter, with no Prometheus server.</p></div>
+<pre>new_payments was switched on in Production by admin@flagbreaker.local
+<span class="r">30 of 42 requests failed (71.4%, over the 5% limit) in the 8s after the switch-on</span>
+Switched new_payments off in Production (its environment default)
+<span class="g">Verified recovery: all 2 pods ready, and 0 of 106 requests failed in 21s</span></pre>
+    </div>
+  </div>
+</div></section>
+
+<section id="dashboard" aria-labelledby="db"><div class="wrap">
+  <p class="eyebrow">Live dashboard</p>
+  <h2 id="db">Every guarded flag, on one page</h2>
+  <p class="intro">Flagbreaker serves a read-only dashboard of every guard: what Flagsmith serves for the flag, the workload's phase, request readings and each step of the incident. In the demo, <code>bash hack/demo/dashboard.sh</code> opens it at <code>localhost:8091</code>; in your cluster, set <code>dashboard.enabled=true</code> and port-forward (on <code>main</code>, not yet in release 0.2.0).</p>
+  <figure class="shot"><img src="dashboard.png" width="1440" height="900" alt="Flagbreaker's dashboard showing four guards on the demo shop, with flags on or off, phases Armed and Recovered, and incident timelines" loading="lazy"><figcaption>The dashboard on the demo cluster after the end-to-end run: three flags switched off and recovered, one value put back.</figcaption></figure>
+</div></section>
+
+<section aria-labelledby="try"><div class="wrap">
+  <p class="eyebrow">Try it</p>
+  <h2 id="try">On your laptop, in one command</h2>
+  <p class="intro">You need Docker with about 3 GB of memory, bash, curl and jq. The scripts fetch their own pinned, checksummed kind, kubectl and helm, and never touch your kubeconfig.</p>
+  <ol class="steps">
+    <li><div><p>Bring up kind, self-hosted Flagsmith, Flagbreaker and a demo shop. About 8 minutes the first time.</p>
+<pre><span class="p">$</span> git clone https://github.com/Pradyuman-aviator/flagbreaker && cd flagbreaker
+<span class="p">$</span> bash hack/demo/up.sh</pre></div></li>
+    <li><div><p>Watch every guard live, in the browser or the terminal.</p><pre><span class="p">$</span> bash hack/demo/dashboard.sh   <span class="c"># http://localhost:8091</span>
+<span class="p">$</span> bash hack/demo/watch.sh</pre></div></li>
+    <li><div><p>Break the shop the way a person would, and watch it recover on its own.</p>
+<pre><span class="p">$</span> bash hack/demo/break.sh                  <span class="c"># pods crash</span>
+<span class="p">$</span> bash hack/demo/break.sh checkout_config  <span class="c"># a bad config value</span>
+<span class="p">$</span> bash hack/demo/break.sh new_payments     <span class="c"># payments fail, pods stay up</span>
+<span class="p">$</span> bash hack/demo/alert.sh fire             <span class="c"># a Grafana alert through Feature Health</span></pre></div></li>
+    <li><div><p>Delete it all.</p><pre><span class="p">$</span> bash hack/demo/down.sh</pre></div></li>
+  </ol>
+</div></section>
+
+<section id="install" aria-labelledby="ins"><div class="wrap">
+  <p class="eyebrow">Install</p>
+  <h2 id="ins">In your cluster, from GHCR</h2>
+  <p class="intro">Each release publishes the Helm chart and a multi-arch image (amd64 and arm64). It watches until you tell it to act.</p>
+<pre><span class="p">$</span> helm install flagbreaker oci://ghcr.io/pradyuman-aviator/charts/flagbreaker --version 0.2.0 \
+    -n flagbreaker-system --create-namespace \
+    --set flagsmith.url=http://flagsmith-api.flagsmith:8000 \
+    --set flagsmith.apiKey=&lt;organisation API key&gt; \
+    --set flagsmith.healthWebhookPath=/api/v1/feature-health/&lt;path&gt; \
+    --set flagsmith.settingsEnvironmentKey=&lt;environment holding the flagbreaker_* flags&gt;
+<span class="p">$</span> kubectl annotate namespace shop flagbreaker.dev/allowed-environments=&lt;client-side key&gt;
+<span class="p">$</span> kubectl annotate deployment checkout -n shop \
+    flagbreaker.dev/flags=new_pricing,express_checkout \
+    flagbreaker.dev/environment-key=&lt;client-side key&gt;</pre>
+  <p class="intro" style="margin-top:22px">The <a href="https://github.com/Pradyuman-aviator/flagbreaker/blob/main/DEPLOYMENT.md">deployment guide</a> covers secrets, going live safely and upgrades; the <a href="https://github.com/Pradyuman-aviator/flagbreaker/blob/main/docs/runbook.md">runbook</a> covers each step after a trip.</p>
+</div></section>
+
+<section aria-labelledby="proof"><div class="wrap">
+  <p class="eyebrow">Proof</p>
+  <h2 id="proof">Checked on every push</h2>
+  <div class="facts">
+    <div class="fact"><div class="num">174</div><p>Go tests with the race detector, including whole incidents run through the controller against a fake Flagsmith.</p></div>
+    <div class="fact"><div class="num">5</div><p>end-to-end scenarios on a fresh kind cluster with self-hosted Flagsmith, in <a href="https://github.com/Pradyuman-aviator/flagbreaker/actions/workflows/ci.yml">CI</a>.</p></div>
+    <div class="fact"><div class="num">3–8<small>s</small></div><p>from the flag change to detection, across the five scenarios of one full run.</p></div>
+    <div class="fact"><div class="num">0<small>s</small></div><p>from detection to the switch-off, then recovery checked on the pods themselves.</p></div>
+  </div>
+  <div id="video-slot"></div>
+</div></section>
+</main>
+
+<footer><div class="wrap">
+  <span>Flagbreaker is open source under Apache-2.0. Built for Toggle Wars, the Flagsmith hackathon.</span>
+  <nav><a href="https://github.com/Pradyuman-aviator/flagbreaker/blob/main/JUDGES.md">For judges</a><a href="https://github.com/Pradyuman-aviator/flagbreaker">Source on GitHub</a></nav>
+</div></footer>
+
+<script>
+// Set this to a YouTube embed URL (https://www.youtube-nocookie.com/embed/<id>) once the demo video is up.
+const VIDEO_URL = "";
+if (VIDEO_URL) {
+  const f = document.createElement("iframe");
+  Object.assign(f, {src: VIDEO_URL, title: "Flagbreaker demo video", className: "video", allowFullscreen: true, loading: "lazy"});
+  document.getElementById("video-slot").append(f);
+}
+
+const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+// Circuit traces behind the hero: drawn in once, then a few signals travel along. Same board every load.
+(() => {
+  const svg = document.getElementById("traces"), W = 1600, H = 900, NS = "http://www.w3.org/2000/svg";
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("preserveAspectRatio", "xMidYMid slice");
+  let s = 7; const r = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const pick = (a, b) => a + Math.floor(r() * (b - a + 1));
+  const mk = (tag, attrs) => { const n = document.createElementNS(NS, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); return n; };
+  const style = mk("style", {}); style.textContent = ".tr{transition:stroke-dashoffset 1.6s cubic-bezier(.2,.8,.2,1)}.signal{stroke-dashoffset:100;animation:sig 4.5s linear infinite;filter:drop-shadow(0 0 6px #5cf29b)}@keyframes sig{to{stroke-dashoffset:0}}";
+  svg.append(style);
+  for (let i = 0; i < 26; i++) {
+    const side = i % 4, step = [28, 36, 44][pick(0, 2)], n = pick(2, 4); let pts;
+    if (side < 2) { const d = side === 0 ? 1 : -1; let x = side === 0 ? -10 : W + 10; pts = [[x, pick(30, H - 30)]];
+      for (let k = 0; k < n; k++) { x += d * pick(70, 200); pts.push([x, pts.at(-1)[1]]); const j = (r() < .5 ? -1 : 1) * step; pts.push([x + d * Math.abs(j), pts.at(-1)[1] + j]); x += d * Math.abs(j); }
+    } else { const d = side === 2 ? 1 : -1; let y = side === 2 ? -10 : H + 10; pts = [[pick(30, W - 30), y]];
+      for (let k = 0; k < n; k++) { y += d * pick(60, 160); pts.push([pts.at(-1)[0], y]); const j = (r() < .5 ? -1 : 1) * step; pts.push([pts.at(-1)[0] + j, y + d * Math.abs(j)]); y += d * Math.abs(j); }
+    }
+    const bright = r() < .38, d = "M" + pts.map(p => p.join(",")).join(" L"), e = pts.at(-1), col = bright ? "#22d672" : "#1f7a46";
+    const p = mk("path", {d, fill: "none", stroke: col, "stroke-opacity": bright ? .95 : .5, "stroke-width": 2.4, "stroke-linejoin": "round", "stroke-linecap": "round", pathLength: 100, "stroke-dasharray": 100, "stroke-dashoffset": reduce ? 0 : 100, class: "tr"});
+    p.style.transitionDelay = `${.1 + (i % 9) * .08}s`;
+    svg.append(p, mk("circle", {cx: e[0], cy: e[1], r: 6, fill: "#05200f", stroke: col, "stroke-width": 2.4}));
+    if (bright && !reduce) { const sg = mk("path", {d, fill: "none", stroke: "#c9ffe0", "stroke-width": 3, "stroke-linecap": "round", pathLength: 100, "stroke-dasharray": "3 97", class: "signal"}); sg.style.animationDelay = `${2 + (i % 5) * 1.3}s`; svg.append(sg); }
+    if (!reduce) requestAnimationFrame(() => requestAnimationFrame(() => p.setAttribute("stroke-dashoffset", 0)));
+  }
+})();
+
+// Liquid buttons: the highlight follows the pointer.
+document.querySelectorAll(".liquid").forEach(b => b.addEventListener("pointermove", e => {
+  const r = b.getBoundingClientRect();
+  b.style.setProperty("--x", `${e.clientX - r.left}px`); b.style.setProperty("--y", `${e.clientY - r.top}px`);
+}));
+
+// The breaker replays the recorded incident.
+const unit = document.getElementById("unit"), state = document.getElementById("state"), chip = document.getElementById("chip");
+const items = [...document.querySelectorAll("#log li")];
+const states = [
+  ["armed", "Armed", "Watching new_pricing and 2 pods"],
+  ["tripped", "Tripped", "Pods failing after the switch-on"],
+  ["tripped", "Tripped", "Flag switched off, pods restarting"],
+  ["tripped", "Tripped", "Waiting for 20s without crashes"],
+  ["ok", "Recovered", "Detected in 2s, recovered in 24s"],
+];
+let timers = [];
+function show(n) {
+  items.forEach((li, i) => li.classList.toggle("on", i <= n));
+  const [s, title, sub] = states[Math.max(n, 0)];
+  unit.dataset.state = s; chip.textContent = title;
+  state.textContent = title; const small = document.createElement("small"); small.textContent = sub; state.append(small);
+}
+function play() {
+  timers.forEach(clearTimeout); timers = [];
+  if (reduce) return show(items.length - 1);
+  show(-1);
+  [600, 1700, 2600, 3400, 5200].forEach((t, i) => timers.push(setTimeout(() => show(i), t)));
+}
+document.getElementById("replay").addEventListener("click", play);
+play();
+</script>
+</body>
+</html>

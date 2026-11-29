@@ -1,282 +1,290 @@
+<div align="center">
+
+<img src="docs/img/logo.svg" width="72" alt="Flagbreaker logo">
+
 # Flagbreaker
 
-**A circuit breaker for Flagsmith flags on Kubernetes.** When a workload breaks
-right after a flag is switched on, or given a new remote config value (its
-pods crash or stop being ready, or, with request checking on, its requests
-start failing while every pod stays up), Flagbreaker:
-- reports it to [Flagsmith Feature Health](https://docs.flagsmith.com/advanced-use/feature-health);
-- in act mode, switches the flag off, or for a bad value, puts the previous
-  value back;
-- restarts the crashed pods;
-- confirms on the cluster that the workload recovered.
+**A circuit breaker for Flagsmith flags on Kubernetes.**
+
+When a workload breaks right after a flag is switched on or given a new remote config value, Flagbreaker reports it to Flagsmith Feature Health, switches the flag off (or puts the previous value back), restarts the crashed pods and confirms on the cluster that the workload recovered. It is an open-source operator for teams that self-host Flagsmith, and it closes the gap between "Flagsmith knows the flag is unhealthy" and "someone actually turned it off".
+
+<img src="docs/img/banner.svg" width="100%" alt="Flagbreaker banner: a real incident timeline, switched on, pods failing, switched off, recovery verified">
 
 [![ci](https://github.com/Pradyuman-aviator/flagbreaker/actions/workflows/ci.yml/badge.svg)](https://github.com/Pradyuman-aviator/flagbreaker/actions/workflows/ci.yml)
+[![release](https://github.com/Pradyuman-aviator/flagbreaker/actions/workflows/release.yml/badge.svg)](https://github.com/Pradyuman-aviator/flagbreaker/actions/workflows/release.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-![Flagsmith 2.295.2](https://img.shields.io/badge/Flagsmith-2.295.2%2C%20self--hosted-6633ff)
+![Go 1.26](https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white)
+![Helm chart 0.2.0](https://img.shields.io/badge/Helm_chart-0.2.0-0F1689?logo=helm&logoColor=white)
+![Flagsmith 2.295.2 self-hosted](https://img.shields.io/badge/Flagsmith-2.295.2%2C%20self--hosted-6633ff)
 
-<!-- Demo video: add the link here. -->
+[Site](https://flagbreaker.adoranto737.workers.dev) · Demo video (link added when uploaded) · [Try it](#try-it-in-8-minutes) · [Architecture](ARCHITECTURE.md) · [For judges](JUDGES.md) · [Full guide](docs/guide.md)
 
-**No time to run it?** Each of these takes about a minute:
-- the demo video;
-- the [CI runs](https://github.com/Pradyuman-aviator/flagbreaker/actions/workflows/ci.yml). On every push to main and every pull request, an end-to-end job brings up kind, self-hosted Flagsmith and Flagbreaker from scratch, breaks the demo app and checks the recovery;
-- the [real incident timeline](#try-it) below.
+</div>
 
-A flag flip, or a new remote config value, changes production without a
-deploy:
-- **Rollout tools can't see it.** Argo Rollouts and Flagger watch new
-  ReplicaSets, and a flag flip creates none.
-- **Nothing in open-source Flagsmith acts on it.** Flagsmith records
-  Feature Health, but nothing in its open-source code acts on an Unhealthy
-  event.
+---
 
-Flagbreaker is both halves:
-- **A provider:** it sends Kubernetes workload health to Feature Health.
-- **An actuator:** it turns Unhealthy, from any provider, into a switch-off
-  that is checked on the cluster.
+**At a glance**
 
-## Try it
+| What it does | The work behind it | How you can check it |
+|---|---|---|
+| A bad flag switched **off 0 s after detection**, detected **3–8 s** after the change | One pure decision function, [`breaker.Decide`](internal/breaker/decide.go), driving a controller-runtime operator | `bash hack/demo/up.sh && bash hack/demo/break.sh` |
+| **Recovery verified** on the pods (and on the requests), not assumed from a 200 | Pod, ReplicaSet and request-counter assessment in [`internal/workload`](internal/workload/assess.go) and [`internal/requests`](internal/requests/requests.go) | The `Verified recovery` line in every timeline below |
+| Catches **failing requests while every pod stays up** | Reads each pod's Prometheus counter directly, with no Prometheus server | `bash hack/demo/break.sh new_payments` |
+| A bad **remote config value is put back**, the flag stays on | One versioned change through Flagsmith's `__future__` API | `bash hack/demo/break.sh checkout_config` |
+| **174** Go test functions, race detector on | Whole incidents run through `Reconcile` against a fake Flagsmith | `go test -race ./...` |
+| **5** end-to-end scenarios on a fresh kind cluster with self-hosted Flagsmith, on every push | [`ci.yml`](.github/workflows/ci.yml) | [CI runs](https://github.com/Pradyuman-aviator/flagbreaker/actions/workflows/ci.yml), or `bash hack/demo/e2e-all.sh` |
 
-You need Docker (with about 3 GB of memory free), bash, curl and jq. On
-Windows, use Git Bash. The scripts download their own pinned kind, kubectl and
-helm into `./bin`, checked against SHA-256 values in the repo, and never touch
-your `~/.kube/config`.
+## Contents
+
+- [For judges](#for-judges)
+- [The problem](#the-problem)
+- [What Flagbreaker does](#what-flagbreaker-does)
+- [Real incidents](#real-incidents)
+- [How Flagsmith is used](#how-flagsmith-is-used)
+- [How it works](#how-it-works)
+- [Architecture](#architecture)
+- [Try it in 8 minutes](#try-it-in-8-minutes)
+- [Install in your cluster](#install-in-your-cluster)
+- [Why not Argo Rollouts, Flagger or an alert rule?](#why-not-argo-rollouts-flagger-or-an-alert-rule)
+- [Safety and security](#safety-and-security)
+- [Tests and evidence](#tests-and-evidence)
+- [Who it is for](#who-it-is-for)
+- [Limits](#limits)
+- [Documentation](#documentation)
+
+## For judges
+
+Entered in **Track 03, Build on Open Source Flagsmith**. Every claim below links to code and to a command that checks it; [JUDGES.md](JUDGES.md) has the full claim-to-evidence matrix.
+
+| Track 03 criterion | What Flagbreaker does | Evidence |
+|---|---|---|
+| Self-hosted Flagsmith | The demo installs open-source Flagsmith 2.295.2 from its official Helm chart and builds the whole setup through its API: organisation, project, environment, flags, a segment, two Feature Health providers and a signed webhook. No clicks. | [`hack/demo/up.sh`](hack/demo/up.sh), [`hack/demo/bootstrap.sh`](hack/demo/bootstrap.sh), [`flagsmith-values.yaml`](hack/demo/flagsmith-values.yaml) |
+| Integrations and plugins | A Feature Health **provider** (reports workload health) and an **actuator** (acts on Unhealthy from any provider, including Grafana / Alertmanager). Reads signed `FLAG_UPDATED` webhooks. | [`internal/flagsmith/client.go`](internal/flagsmith/client.go), [`internal/changes/webhook.go`](internal/changes/webhook.go) |
+| Developer tools | A Kubernetes operator with a `FlagGuard` custom resource, a two-annotation opt-in, a restore annotation, Prometheus metrics, Kubernetes Events and a live terminal view. | [`api/v1alpha1`](api/v1alpha1/flagguard_types.go), [`hack/demo/watch.sh`](hack/demo/watch.sh), [docs/runbook.md](docs/runbook.md) |
+| Easy for others to reuse | One `helm install` from GHCR (multi-arch image and OCI chart, released by CI), and one command for the whole demo with pinned, checksummed tools. | [Install](#install-in-your-cluster), [`release.yml`](.github/workflows/release.yml), [`hack/tools.sh`](hack/tools.sh) |
+| Use of Flagsmith (scorecard) | Flagsmith is where every decision starts and ends: flags, remote config, Feature Health, webhooks, and the breaker's own settings as flags. | [How Flagsmith is used](#how-flagsmith-is-used) |
+| Impact (scorecard) | Most outages come from changes, and a flag flip is a change no rollout tool sees. | [The problem](#the-problem) |
+| Creativity (scorecard) | Turns Feature Health from a status display into a closed loop, verified on the cluster, with Flagsmith remote config steering the breaker itself. | [What Flagbreaker does](#what-flagbreaker-does) |
+| Demo video (scorecard) | Link added when uploaded. | |
+
+## The problem
+
+- **Most outages come from changes.** Google's SRE book: "SRE has found that roughly 70% of outages are due to changes in a live system", and the remedy it names is automation that rolls out progressively, detects problems quickly and rolls back safely ([Site Reliability Engineering, chapter 1](https://sre.google/sre-book/introduction/)).
+- **Config changes take down big systems too.** On 12 June 2025, a policy change with blank fields sent Google Cloud's Service Control binaries "into a crash loop" globally; the off switch was ready about 25 minutes in and fully rolled out at about 40 minutes ([Google Cloud incident report](https://status.cloud.google.com/incidents/ow5i3PPK96RduMcb1SsW)). On 18 November 2025, a feature file that doubled in size made Cloudflare's proxy return 5xx until the previous file was put back ([Cloudflare post-mortem](https://blog.cloudflare.com/18-november-2025-outage/)).
+- **A flag flip is a change without a deploy.** Argo Rollouts and Flagger watch new ReplicaSets, and a flag flip creates none, so they never see it.
+- **Flagsmith records, but acts only inside a pipeline.** [Feature Health](https://docs.flagsmith.com/managing-flags/feature-health-metrics) marks a flag Unhealthy when a provider reports it. The only thing that switches it off is a [Release Pipeline](https://docs.flagsmith.com/managing-flags/release-pipeline) stage with "Abort if unhealthy", which is a closed beta and works only while a flag waits in a pipeline stage. A flag switched on by hand is left on.
+
+Commercial platforms do close this loop: LaunchDarkly's [guarded rollouts](https://launchdarkly.com/docs/home/releases/guarded-rollouts) roll a release back when a metric regresses. Flagbreaker brings the same idea to self-hosted, open-source Flagsmith, and checks recovery on the workload itself.
+
+## What Flagbreaker does
+
+Flagbreaker is both halves Flagsmith is missing:
+
+- **A provider:** it sends Kubernetes workload health to Feature Health, with the incident timeline, the failing pods, failed-request counts and runbook links.
+- **An actuator:** it turns Unhealthy, from any provider, into a switch-off that it checks on the cluster.
+
+| A workload breaks after... | Flagbreaker, in act mode |
+|---|---|
+| a flag is switched on, and pods crash or stop being ready | switches off the environment default and every segment override that is on, in one versioned change; restarts the crashed pods; verifies recovery |
+| a flag is switched on, and requests fail while every pod stays up | switches the flag off; verifies recovery on the pods **and** on the requests |
+| a remote config value changes | puts the previous value back and leaves the flag on, because the SDK returns a value whether or not the flag is on |
+| another provider (Grafana, Alertmanager) reports the flag Unhealthy | switches it off; waits for the alert to clear before calling it recovered |
+
+Out of the box it only **watches**: it reports and changes nothing. A flag is switched off only when something says `act` and nothing says `watch`, across the guard's `spec.mode`, `flagbreaker_policy` and `flagbreaker_mode` in Flagsmith. `flagbreaker_enabled` off pauses it everywhere. Turning a flag back on is always left to a person, or to the `flagbreaker.dev/restore` annotation.
+
+## Real incidents
+
+All five come from one passing run of `bash hack/demo/e2e-all.sh` on a laptop (kind, self-hosted Flagsmith 2.295.2) on 29 November 2026, copied from its output, not typed; times are UTC. The same scenarios pass in [CI](https://github.com/Pradyuman-aviator/flagbreaker/actions/workflows/ci.yml) on every push. Each is the guard's `status.timeline`, which Flagsmith's Health tab also shows.
+
+<details open>
+<summary><b>Pods crash</b>: <code>new_pricing</code> makes the shop exit</summary>
+
+```
+09:34:22  new_pricing was switched on in Production by admin@flagbreaker.local
+09:34:25  Deployment shop/checkout: 2 of 2 pods started failing 3s after the flag was switched on by admin@flagbreaker.local at 09:34:22 UTC
+09:34:25  Switched new_pricing off in Production (its environment default and 1 segment override). Identity overrides and experiments are not changed.
+09:34:25  Restarted 2 crashed pods, so the workload reads the flag again now instead of after the kubelet's back-off
+09:34:51  Verified recovery: all 2 pods ready with no new crashes for 23s. Detected 3s after the change, switched off 0s after that, recovered 26s after the switch-off.
+09:34:51  Once the cause is fixed, restore the flag with its 1 segment override, as it was with: kubectl annotate flagguard -n shop checkout-new-pricing flagbreaker.dev/restore=$(date +%s) --overwrite
+```
+</details>
+
+<details>
+<summary><b>A bad remote config value</b>: <code>checkout_config</code> gets a tax rate the shop can't parse</summary>
+
+```
+09:37:00  checkout_config's value was changed in Production, from "{\"tax_rate\": 0.08}" to "{\"tax_rate\": \"8%\"}"
+09:37:04  Deployment shop/checkout: 2 of 2 pods started failing 3s after the flag's value was changed at 09:37:00 UTC
+09:37:04  Put checkout_config's previous value back in Production: "{\"tax_rate\": 0.08}" instead of "{\"tax_rate\": \"8%\"}".
+09:37:04  Restarted 2 crashed pods, so the workload reads the flag again now instead of after the kubelet's back-off
+09:37:29  Verified recovery: all 2 pods ready with no new crashes for 24s. Detected 4s after the change, previous value put back 0s after that, recovered 25s after the value was put back.
+09:37:34  The workload recovered with the value changed back, so Flagbreaker is watching the flag again
+```
+</details>
+
+<details>
+<summary><b>Requests fail, every pod stays up</b>: <code>new_payments</code> fails every payment</summary>
+
+```
+09:37:36  new_payments was switched on in Production by admin@flagbreaker.local
+09:37:44  Deployment shop/checkout: 38 of 47 requests failed (80.9%, over the 5% limit) in the 9s after the flag was switched on by admin@flagbreaker.local at 09:37:36 UTC, against 0 of 245 in the minute before; 2 of 2 pods ready
+09:37:44  Switched new_payments off in Production (its environment default). Identity overrides and experiments are not changed.
+09:38:08  Verified recovery: all 2 pods ready with no new crashes for 21s, and 2 of 118 requests failed in that time. Detected 8s after the change, switched off 0s after that, recovered 24s after the switch-off.
+```
+</details>
+
+<details>
+<summary><b>Another provider's alert</b>: Grafana reports <code>CheckoutErrorRateHigh</code> for <code>express_checkout</code> while the pods stay healthy</summary>
+
+```
+09:36:20  Grafana reported "CheckoutErrorRateHigh" for express_checkout in Production
+09:36:25  Tripped for Deployment shop/checkout: Grafana reported "CheckoutErrorRateHigh" in Flagsmith Feature Health at 09:36:20 UTC
+09:36:25  Switched express_checkout off in Production (its environment default). Identity overrides and experiments are not changed.
+09:36:55  Verified recovery: all 2 pods ready with no new crashes for 27s. Detected 5s after the alert, switched off 0s after that, recovered 30s after the switch-off.
+09:36:55  Once the cause is fixed, restore the flag as it was with: kubectl annotate flagguard -n shop checkout-express-checkout flagbreaker.dev/restore=$(date +%s) --overwrite
+```
+</details>
+
+<details>
+<summary><b>Watch mode, set from Flagsmith</b>: the flag is left on and a person switches it off</summary>
+
+```
+09:35:27  new_pricing was switched on in Production by admin@flagbreaker.local
+09:35:30  Deployment shop/checkout: 2 of 2 pods started failing 2s after the flag was switched on by admin@flagbreaker.local at 09:35:27 UTC
+09:35:30  Watch mode (flagbreaker_policy for new_pricing says watch): the flag was left on. Switch new_pricing off in Flagsmith to recover.
+09:35:40  new_pricing was switched off in Production by admin@flagbreaker.local
+09:35:41  Restarted 2 crashed pods, so the workload reads the flag again now instead of after the kubelet's back-off
+09:36:05  Verified recovery: all 2 pods ready with no new crashes for 24s. Detected 3s after the change, switched off by admin@flagbreaker.local 10s after that, recovered 26s after the switch-off.
+09:36:05  Once the cause is fixed, turn back on the 1 segment override Flagbreaker switched off with: kubectl annotate flagguard -n shop checkout-new-pricing flagbreaker.dev/restore=$(date +%s) --overwrite
+```
+</details>
+
+## How Flagsmith is used
+
+Flagsmith is where every decision starts and ends. Take Flagsmith away and Flagbreaker has nothing to watch, nothing to switch and nowhere to report.
+
+| Flagsmith feature | What Flagbreaker does with it | Where in the code |
+|---|---|---|
+| Flags, through `/api/__future__/environments/{key}/features/{id}/` | Reads the flag. Switches off the environment default and every segment override that is on, in one versioned change; if Flagsmith refuses that, one change per override. A restore turns them back on. | [`internal/flagsmith/client.go`](internal/flagsmith/client.go) |
+| Remote config (flag values) | Notices a new value on the environment default. If the workload breaks, puts the previous value back and leaves the flag on. | [`internal/breaker/decide.go`](internal/breaker/decide.go) |
+| Feature Health, Webhook provider | Reports Unhealthy and Healthy with the timeline, the failing pods, request counts and runbook links; shows as the Unhealthy tag and in the Health tab. | [`internal/flagsmith/client.go`](internal/flagsmith/client.go) |
+| Feature Health events from other providers | Trips on another provider's alert (Grafana / Alertmanager). Waits for it to clear before calling recovery. Treats a person's **Dismiss** as an acknowledgement. | [`internal/controller/flagguard_controller.go`](internal/controller/flagguard_controller.go) |
+| Environment webhooks, `FLAG_UPDATED`, HMAC-SHA256 | Learns exactly when a flag changed and who changed it. | [`internal/changes/webhook.go`](internal/changes/webhook.go) |
+| Remote config, read with the official Go SDK | The breaker's own settings: `flagbreaker_enabled`, `flagbreaker_mode`, and `flagbreaker_policy` (a mode and a `maxErrorPercent` per flag, as JSON). | [`internal/settings/settings.go`](internal/settings/settings.go) |
+| Change requests | Never gets around them. When an environment needs approval, Flagsmith answers 409 and Flagbreaker drops to watch with a `BlockedByChangeRequests` condition. | [`internal/controller/flagguard_controller.go`](internal/controller/flagguard_controller.go) |
+| Self-hosting | Flagsmith from its official Helm chart, set up through the API, with the dashboard's Feature Health screens turned on through a local Flagsmith-on-Flagsmith project. | [`hack/demo/bootstrap.sh`](hack/demo/bootstrap.sh) |
+
+Every endpoint, its purpose and its auth is listed in [INTEGRATIONS.md](INTEGRATIONS.md).
+
+## How it works
+
+1. **A person changes a flag** in the Flagsmith dashboard: switches `new_pricing` on, or edits `checkout_config`.
+2. **Flagbreaker notices.** A signed `FLAG_UPDATED` webhook says when and by whom; polling every 5 s catches it if the webhook doesn't arrive.
+3. **It watches the workload** the flag is guarded on: each pod's state, its ReplicaSet (to tell a flag change from a deploy), and, with `spec.requests`, each pod's request counter.
+4. **It decides**, in one pure function: was the workload fine in the minute before, did it break within `window` after the change, was there a rollout at the same time, did a person already acknowledge it, which mode applies.
+5. **It acts**, in act mode: switches the flag off or puts the value back, in one versioned change, then reads the flag back to confirm. It reports Unhealthy to Feature Health and restarts the crashed pods so they read the flag now, not after the kubelet's back-off.
+6. **It verifies recovery** on the cluster: every pod ready with no new crash for `stableFor`, no failing requests, no alert still firing. Then it reports Healthy.
+7. **A person turns the flag back on** when the cause is fixed, in Flagsmith or with the restore annotation. If it breaks again, the breaker trips again.
+
+Every step is written to the `FlagGuard`'s `status.timeline`, to Kubernetes Events, to Prometheus metrics and to Flagsmith's Health tab.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  subgraph Flagsmith["Self-hosted Flagsmith"]
+    F[Flags and remote config<br/>/api/__future__]
+    W[FLAG_UPDATED webhooks<br/>HMAC-SHA256]
+    H[Feature Health<br/>Webhook and Grafana providers]
+    S[flagbreaker_* settings<br/>read with the Go SDK]
+  end
+  subgraph Cluster["Kubernetes"]
+    G[FlagGuard<br/>custom resource]
+    P[Pods, ReplicaSets,<br/>ControllerRevisions]
+    R[Each pod's /metrics<br/>request counter]
+    C{{Flagbreaker controller<br/>breaker.Decide}}
+  end
+  F --> C
+  W --> C
+  H --> C
+  S --> C
+  G --> C
+  P --> C
+  R --> C
+  C -->|switch off / put value back| F
+  C -->|Unhealthy / Healthy| H
+  C -->|restart crashed pods| P
+  C -->|status, timeline, Events, metrics| G
+```
+
+```mermaid
+sequenceDiagram
+  actor Person
+  participant FS as Flagsmith
+  participant FB as Flagbreaker
+  participant K8s as Workload pods
+  Person->>FS: switch new_pricing on
+  FS-->>FB: FLAG_UPDATED (signed)
+  K8s-->>FB: 2 of 2 pods failing
+  FB->>FB: breaker.Decide: blame the change, mode is act
+  FB->>FS: switch off default and segment overrides (one versioned change)
+  FB->>FS: read back: default is off
+  FB->>FS: Feature Health: Unhealthy, with the timeline
+  FB->>K8s: restart the crashed pods
+  K8s-->>FB: all pods ready, no crashes for stableFor
+  FB->>FS: Feature Health: Healthy, recovery verified
+```
+
+Design, states, trust boundaries and trade-offs: [ARCHITECTURE.md](ARCHITECTURE.md) and [docs/design.md](docs/design.md).
+
+## Try it in 8 minutes
+
+You need Docker (with about 3 GB of memory free), bash, curl and jq. On Windows, use Git Bash. The scripts download their own pinned kind, kubectl and helm into `./bin`, checked against SHA-256 values in the repo, and never touch your `~/.kube/config`.
 
 ```sh
 git clone https://github.com/Pradyuman-aviator/flagbreaker && cd flagbreaker
 bash hack/demo/up.sh        # kind + self-hosted Flagsmith + Flagbreaker + a demo shop; ~8 min the first time
-bash hack/demo/watch.sh     # in a second terminal: a live view of flags, pods, guards and Feature Health
+bash hack/demo/watch.sh     # in a second terminal: flags, pods, guards and Feature Health, live
+bash hack/demo/dashboard.sh # or in the browser: every guard at http://localhost:8091
 bash hack/demo/break.sh     # switch new_pricing on, the way a person would
-bash hack/demo/break.sh checkout_config   # or give checkout_config a value the shop can't parse
-bash hack/demo/break.sh new_payments   # payments fail; every pod stays up
+bash hack/demo/break.sh checkout_config   # give checkout_config a value the shop can't parse
+bash hack/demo/break.sh new_payments      # payments fail; every pod stays up
 bash hack/demo/down.sh      # delete it all
 ```
 
-Open three things side by side and watch one incident:
-- the Flagsmith dashboard, at http://localhost:8080;
-- the shop, at http://localhost:8090. It stops answering while the pods
-  crash, shows "Payment failed" while `new_payments` is on, and comes back
-  on its own;
-- `watch.sh`, in a terminal.
+Open three things side by side: the Flagsmith dashboard at http://localhost:8080 (`up.sh` prints the login), the shop at http://localhost:8090, and `watch.sh`.
+
+<details>
+<summary>Every demo script</summary>
 
 | Script | What it does |
 |---|---|
 | `hack/demo/up.sh` | Brings up everything. Safe to re-run. |
 | `hack/demo/watch.sh` | Live terminal view: what Flagsmith serves, the shop, the pods, each guard's phase and last step, and Feature Health. |
-| `hack/demo/break.sh [flag] [on\|off]` | Switches a flag the way a person would, with the admin's token, so Flagsmith records who did it. `break.sh new_payments` makes the shop's payments fail while its pods stay up. `break.sh checkout_config` sets a value the shop can't parse instead; `break.sh checkout_config good` puts the good one back. |
+| `hack/demo/break.sh [flag] [on\|off]` | Switches a flag the way a person would, with the admin's token, so Flagsmith records who did it. `break.sh checkout_config good` puts the good value back. |
+| `hack/demo/dashboard.sh` | Opens Flagbreaker's read-only web dashboard at http://localhost:8091: every guard, whether its flag is on, its phase, request readings and timeline, refreshed every 2 s. |
 | `hack/demo/alert.sh fire\|resolve` | Sends a Grafana / Alertmanager alert for `express_checkout` to Flagsmith. |
 | `hack/demo/restore.sh` | Asks Flagbreaker to put the flag back as it was. |
-| `hack/demo/e2e-all.sh` | Every scenario, checked end to end: act mode with a restore, watch mode set from Flagsmith, a Grafana alert, a bad remote config value put back, and failing requests while every pod stays up. <!-- Add the duration measured on the first green CI run with e2e-errors.sh. --> |
+| `hack/demo/e2e-all.sh` | Every scenario, checked end to end: act mode with a restore, watch mode set from Flagsmith, a Grafana alert, a bad remote config value put back, and failing requests while every pod stays up. About 4 minutes (3 min 46 s on a laptop). |
 | `hack/demo/down.sh` | Deletes the cluster and the local state. |
 
-`up.sh` builds the whole demo through Flagsmith's API, with no clicks in the
-dashboard:
-- self-hosted Flagsmith 2.295.2, from its official Helm chart;
-- an organisation, a project and a Production environment;
-- the flags (one of them, `checkout_config`, is remote config), a segment, two
-  Feature Health providers and a signed webhook;
-- Flagbreaker, from the Helm chart in this repo;
-- `checkout`, a small Go app that reads its flags with the Flagsmith SDK and
-  counts its requests by status code on `/metrics`;
-- `shopper`, the same app checking out 5 times a second, so there are
-  requests that can fail.
+If ports 8000, 8080 or 8090 are taken: `API_PORT=18000 UI_PORT=18080 APP_PORT=18090 bash hack/demo/up.sh`.
 
-At the end it prints the dashboard URL and an admin login. If ports 8000, 8080
-or 8090 are taken, run `API_PORT=18000 UI_PORT=18080 APP_PORT=18090 bash hack/demo/up.sh`.
+</details>
 
-What happens after `break.sh`, from a real run on this demo. This is the
-"Timeline (UTC)" block of the flag's Health tab in Flagsmith; the FlagGuard's
-`status.timeline` holds the same steps.
+<details>
+<summary>What's real in the demo and what's staged</summary>
 
-To see them yourself, run
-`KUBECONFIG=.demo/kubeconfig bin/kubectl get flagguard -n shop checkout-new-pricing -o yaml`.
+- **Real:** Flagsmith 2.295.2 with its API, webhooks, Feature Health and dashboard; the Kubernetes cluster and the pods crashing; the switch-off, the pod restarts and the recovery check; the shop's request counter, read from each pod, and the requests that fail.
+- **Staged:** the demo app's bugs (`checkout` exits while `new_pricing` is on, can't parse a bad `checkout_config`, fails payments while `new_payments` is on); the shoppers, a loop that checks out 5 times a second; the Grafana alert, which `alert.sh` posts in Alertmanager's format, since there's no Prometheus in the demo.
 
-```
-13:05:17  new_pricing was switched on in Production by admin@flagbreaker.local
-13:05:19  Deployment shop/checkout: 1 of 2 pods started failing 2s after the flag was switched on by admin@flagbreaker.local at 13:05:17 UTC
-13:05:19  Switched new_pricing off in Production (its environment default and 1 segment override). Identity overrides and experiments are not changed.
-13:05:19  Restarted 1 crashed pod, so the workload reads the flag again now instead of after the kubelet's back-off
-13:05:42  Verified recovery: all 2 pods ready with no new crashes for 22s. Detected 2s after the change, switched off 0s after that, recovered 24s after the switch-off.
-```
-
-For the length of the incident, the flag also carries the **Unhealthy** tag
-in Flagsmith's flag list. The demo sets `flagbreaker_mode` to `act`, so it
-switches the flag off; out of the box, Flagbreaker only watches.
-
-## How Flagsmith is used
-
-Flagsmith is where every decision starts and ends. Take Flagsmith away and
-Flagbreaker has nothing to watch, nothing to switch and nowhere to report.
-
-| Flagsmith feature | What Flagbreaker does with it |
-|---|---|
-| Flags, through `/api/__future__/environments/{key}/features/{id}/` | Reads the flag. Switches off the environment default and every segment override that is on, in one versioned change; if Flagsmith refuses that, for example because of an experiment's override, one change per override. A restore turns them back on. |
-| Remote config (flag values) | Notices when the environment default gets a new value, such as a JSON config. If the workload breaks right after, puts the previous value back and leaves the flag on: the SDK's `GetFeatureValue` returns a value whether or not the flag is on, so switching it off wouldn't help. |
-| Feature Health, Webhook provider | Reports Unhealthy and Healthy with the incident timeline, the failing pods, the failed-request counts and runbook links, which show in the flag's Health tab and as the Unhealthy tag. |
-| Feature Health events (the Grafana / Prometheus Alertmanager provider, or any other) | Trips on another provider's alert for the flag. Waits for the alert to clear before calling the workload recovered. Treats a person's **Dismiss** as an acknowledgement. |
-| Environment webhooks (`FLAG_UPDATED`, HMAC-SHA256 signed) | Learns exactly when a flag changed and who changed it. |
-| Remote config, read with the official Go SDK | Reads the breaker's own settings: `flagbreaker_enabled` (the brake), `flagbreaker_mode` (watch or act) and `flagbreaker_policy` (a mode per flag, and for guards that read requests a `maxErrorPercent`, as JSON). |
-| Change requests | Flagbreaker never gets around them. Change requests come with Flagsmith's workflows module, which the open-source build doesn't include, so the demo can't show them. When an environment requires approvals, the `__future__` endpoint answers 409, and Flagbreaker drops to watch mode with a `BlockedByChangeRequests` condition. |
-| Self-hosting | The demo runs Flagsmith from its official Helm chart and sets it up through the API. It also turns on the dashboard's own Feature Health screens, which stock self-hosted installs hide, by pointing the dashboard at a local Flagsmith-on-Flagsmith project. |
-
-## Guard a workload
-
-The one-line way is a pair of annotations. Flagbreaker creates a FlagGuard per
-flag, owned by the workload:
-
-```sh
-kubectl annotate deployment checkout -n shop \
-  flagbreaker.dev/flags=new_pricing,express_checkout \
-  flagbreaker.dev/environment-key=<client-side environment key>
-```
-
-This works on Deployments, StatefulSets and DaemonSets. For every setting,
-write the FlagGuard yourself:
-
-```yaml
-apiVersion: flagbreaker.dev/v1alpha1
-kind: FlagGuard
-metadata:
-  name: checkout-new-pricing
-  namespace: shop
-spec:
-  flag: new_pricing
-  environmentKey: "<client-side environment key>"
-  workload: {kind: Deployment, name: checkout}
-  window: 10m        # how long after a switch-on a breakage is blamed on it
-  failingPods: 1     # how many pods must fail
-  stableFor: 30s     # how long the pods must stay healthy to count as recovered (the demo uses 20s)
-  links:
-    - {title: Runbook, url: "https://example.com/runbook"}
-```
-
-A namespace may act only on environments a cluster admin has allowed for it.
-Flagbreaker uses an organisation API key, so this keeps one team from
-switching off another team's flags:
-
-```sh
-kubectl annotate namespace shop flagbreaker.dev/allowed-environments=<key>
-```
-
-**Watch or act.** Flagbreaker asks three places:
-- the guard's `spec.mode`;
-- `flagbreaker_policy` for that flag;
-- `flagbreaker_mode`.
-
-The most cautious answer wins. It switches a flag off only when something says
-`act` and nothing says `watch`. Out of the box, and whenever Flagsmith can't
-be read, it watches: it reports and changes nothing. `flagbreaker_enabled`
-off pauses it everywhere.
-
-**Turning the flag back on is up to a person.** Fix the cause, then either:
-- switch the flag on in Flagsmith;
-- or restore it exactly as it was, including the segment overrides
-  Flagbreaker switched off:
-
-  ```sh
-  kubectl annotate flagguard -n shop checkout-new-pricing flagbreaker.dev/restore=$(date +%s) --overwrite
-  ```
-
-  In the demo, `bash hack/demo/restore.sh` runs this for you.
-
-Either way the flag is watched again, and a second breakage trips the breaker
-again. The [runbook](docs/runbook.md) covers each step.
-
-## Catch failing requests, not just crashes
-
-Kubernetes only knows whether a pod is alive. A bad flag often keeps every
-pod alive and makes requests fail instead: the checkout page says "Payment
-failed" while `/healthz` still says ok. Most web apps already count their
-requests by status code. Give a FlagGuard `spec.requests`, and Flagbreaker
-reads that counter straight from each of the workload's pods, as Prometheus
-would scrape it, with no Prometheus server:
-
-```yaml
-spec:
-  flag: new_payments
-  environmentKey: "<client-side environment key>"
-  workload: {kind: Deployment, name: checkout}
-  requests:
-    port: 8080                    # each pod's metrics port
-    path: /metrics                # the default
-    metric: http_requests_total   # the default: a counter, or a histogram's or summary's _count
-    statusLabel: code             # the default: the label with the HTTP status
-    maxErrorPercent: 5            # the default: more failed requests than this is failing
-    minRequests: 20               # the default: fewer requests are too few to judge
-```
-
-For a guard made from annotations, one more annotation does it, with
-`flagbreaker.dev/requests-path`, `requests-metric` and
-`requests-status-label` for the rest:
-
-```sh
-kubectl annotate deployment checkout -n shop flagbreaker.dev/requests-port=8080
-```
-
-- **What counts as failed.** Every series of the metric counts toward the
-  total; a series whose status label starts with 5 counts as failed. 4xx
-  counts as handled, not failed.
-- **The rule.** After a switch-on or a new value, once at least
-  `minRequests` requests arrived and more than `maxErrorPercent` of them
-  failed, the change is blamed, even with every pod up and ready. That holds
-  only if the minute before the change was fine: at least `minRequests`
-  requests, with no more than `maxErrorPercent` failing. That minute never
-  reaches back past the last verified recovery, so a restore just after an
-  incident is compared with the requests since, not with the incident's.
-- **The rest is as for pods.** The same `window`, rollout and
-  already-failing rules apply. Act mode switches the flag off, or puts the
-  previous value back; it restarts nothing, since nothing crashed. Feature
-  Health gets the counts.
-- **Recovery is checked on the requests too.** Requests failing in the last
-  minute mean the workload isn't healthy yet, after an incident an alert or
-  failing requests caused. After one the pods caused, they count only if the
-  minute before the change was fine, as the rule needs: if more than the
-  limit failed then, that is normal for that workload, and with fewer than
-  `minRequests` requests, nothing shows it isn't. After an incident failing
-  requests caused, at least `minRequests` requests must go through over
-  `stableFor`, with no more than the limit failing; without traffic, the
-  guard stays tripped.
-- **Tune the limit from Flagsmith.** `{"new_payments": {"mode": "act",
-  "maxErrorPercent": 2}}` in `flagbreaker_policy` replaces the guard's limit
-  for that flag, decimals allowed. It never turns request reading on by
-  itself.
-- **NetworkPolicies.** Flagbreaker reads each pod's metrics port from its own
-  pod. Where NetworkPolicies deny ingress by default, allow it:
-
-  ```yaml
-  apiVersion: networking.k8s.io/v1
-  kind: NetworkPolicy
-  metadata:
-    name: allow-flagbreaker-metrics
-    namespace: shop
-  spec:
-    podSelector:
-      matchLabels: {app: checkout}
-    policyTypes: [Ingress]
-    ingress:
-      - from:
-          - namespaceSelector:
-              matchLabels: {kubernetes.io/metadata.name: flagbreaker-system}
-            podSelector:
-              matchLabels: {app.kubernetes.io/name: flagbreaker}
-        ports:
-          - {port: 8080, protocol: TCP}
-  ```
-
-In the demo, `bash hack/demo/break.sh new_payments` switches on a payment
-provider that fails every payment. The incident timeline says how many
-requests failed, against how many in the minute before, and that every pod
-stayed ready; the recovery entry says how many went through. If another
-scenario just crashed the shop's pods, give it a minute first: a crash in
-the minute before the switch-on means the shop was already failing, so the
-flag isn't blamed.
-
-<!-- Paste here the timeline that hack/demo/e2e-errors.sh prints ("passed. Timeline:") in the first green CI run, as a code block like the new_pricing one above. Copy it; don't type numbers. -->
+</details>
 
 ## Install in your cluster
 
-Each release publishes the chart and a multi-arch image (amd64 and arm64) to
-GHCR, through [release.yml](.github/workflows/release.yml). To install the
-latest one:
+Each release publishes the chart and a multi-arch image (amd64 and arm64) to GHCR through [release.yml](.github/workflows/release.yml).
+
+> **Note:** release 0.2.0 covers crashing pods, bad remote config values and other providers' alerts. Tripping on failing requests (`spec.requests`) was merged after it and is on `main` only until the next release; `hack/demo/up.sh` builds from source, so the demo has it.
 
 ```sh
 helm install flagbreaker oci://ghcr.io/pradyuman-aviator/charts/flagbreaker --version 0.2.0 \
@@ -288,153 +296,103 @@ helm install flagbreaker oci://ghcr.io/pradyuman-aviator/charts/flagbreaker --ve
 kubectl annotate namespace <namespace> flagbreaker.dev/allowed-environments=<client-side environment key>
 ```
 
-To upgrade, apply the new CRD first, because `helm upgrade` never updates
-CRDs. Without it, the API server drops the status fields the new version
-writes, such as the flag's value.
+Then guard a workload with two annotations:
 
 ```sh
-kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/Pradyuman-aviator/flagbreaker/v0.2.0/charts/flagbreaker/crds/flagbreaker.dev_flagguards.yaml
-helm upgrade flagbreaker oci://ghcr.io/pradyuman-aviator/charts/flagbreaker --version 0.2.0 \
-  -n flagbreaker-system --reuse-values
+kubectl annotate deployment checkout -n shop \
+  flagbreaker.dev/flags=new_pricing,express_checkout \
+  flagbreaker.dev/environment-key=<client-side environment key>
 ```
 
-To run your own build instead, push the image to a registry your cluster
-pulls from (on kind, use `kind load docker-image`), then install the chart
-from this repo with the same `flagsmith.*` settings:
+### The dashboard
+
+Flagbreaker can serve a read-only web page of every guard (off by default, no login, so reach it through a port-forward):
 
 ```sh
-docker build -t <registry>/flagbreaker:dev . && docker push <registry>/flagbreaker:dev
-kubectl apply --server-side -f charts/flagbreaker/crds/
-helm install flagbreaker ./charts/flagbreaker -n flagbreaker-system --create-namespace \
-  --set image.repository=<registry>/flagbreaker --set image.tag=dev  # plus the flagsmith.* settings above
+helm upgrade flagbreaker ... --set dashboard.enabled=true
+kubectl port-forward -n flagbreaker-system deploy/flagbreaker 8091:8083   # http://localhost:8091
 ```
 
-- **`healthWebhookPath`.** Create a Webhook provider under Project Settings
-  → Feature Health, or call `POST /api/v1/projects/{id}/feature-health/providers/`
-  with `{"name": "Webhook"}`. Keep only the path of the `webhook_url` it
-  returns; the path is the credential.
-- **Webhooks (optional, for exact change times and authors).**
-  - Point an environment webhook at `http://flagbreaker-webhook.flagbreaker-system.svc:8082/webhooks/flagsmith`.
-  - Give it a secret, and pass the same secret as `flagsmith.webhookSecret`.
-  - Add that host to Flagsmith's `SSRF_ALLOWED_HOSTS`.
-- **More settings.** See [values.yaml](charts/flagbreaker/values.yaml).
+![Flagbreaker's dashboard on the demo cluster](site/dashboard.png)
 
-## What's real and what's staged
+The dashboard is on `main` and not in release 0.2.0.
 
-- **Real:**
-  - Flagsmith 2.295.2, with its API, webhooks, Feature Health and dashboard;
-  - the Kubernetes cluster and the pods crashing;
-  - the switch-off, the pod restarts and the recovery check;
-  - the shop's request counter, Flagbreaker reading it from each pod, and the
-    requests that fail.
-- **Staged:**
-  - The demo app's bugs: `checkout` exits while `new_pricing` is on, and when
-    `checkout_config` holds a value it can't parse, and its payments fail
-    while `new_payments` is on.
-  - The shoppers: a loop that checks out 5 times a second.
-  - The Grafana alert, which `hack/demo/alert.sh` posts to Flagsmith's
-    Grafana provider in the format Alertmanager uses. There's no Prometheus
-    in the demo.
+### With the Flagsmith CLI and Experimentation
 
-## Why not Argo Rollouts, Flagger, or an Alertmanager rule?
+Flagbreaker reacts to any change Flagsmith records, wherever it comes from: the dashboard, the API, or the [Flagsmith CLI](https://docs.flagsmith.com/). Switching a flag on with the CLI against the demo (`flagsmith flag enable new_pricing --api-url http://localhost:8000`, per the CLI docs) is the same incident as `break.sh`. We haven't run the CLI against the demo ourselves; `break.sh` is the tested path.
 
-- **Argo Rollouts and Flagger** roll back deploys. A flag flip is not a deploy,
-  so they never see it.
-  - If the workload rolled out any time from 30 s before a flag change
-    onward, Flagbreaker doesn't blame the flag; it only reports.
-- **An Alertmanager rule** can already mark a flag Unhealthy through
-  Flagsmith's Grafana provider, but nothing in open-source Flagsmith then
-  switches the flag off. Flagbreaker acts on those alerts too. For failing
-  requests, it needs neither a Prometheus server nor a rule per flag: it
-  reads the app's own counter, and it knows which flag changed.
-- **Flagsmith's Release Pipelines** can abort on an unhealthy flag, but they
-  are a closed beta. Flagbreaker is open source and guards any flag at any
-  time, and it checks recovery on the workload itself, because an API call
-  that succeeds proves nothing about the pods.
+Flagsmith's Experimentation runs A/B tests on multivariate flags through experiment segments. Flagbreaker never changes an experiment: when a switch-off includes an experiment's override, Flagsmith refuses it, so Flagbreaker switches off the environment default and every other override one by one and records `SegmentsLeftOn` naming what still serves the flag ([`flagguard_controller.go`](internal/controller/flagguard_controller.go)). Stop the experiment in Flagsmith to switch it off.
 
-## Under the hood
+The `FlagGuard` resource, request checking, upgrades, webhooks and every setting are in [docs/guide.md](docs/guide.md) and [DEPLOYMENT.md](DEPLOYMENT.md); after a trip, follow [docs/runbook.md](docs/runbook.md).
 
-```mermaid
-stateDiagram-v2
-  [*] --> Armed
-  Armed --> Tripped: pods fail or requests fail after a switch-on or a new value, or another provider's alert fires
-  Tripped --> Recovered: pods healthy and requests not failing for stableFor, and no alert firing
-  Tripped --> Armed: a person re-enables the flag or dismisses the incident
-  Recovered --> Armed: the flag is on again, it gets a new value, or at once after an incident a new value alone caused
-```
+## Why not Argo Rollouts, Flagger or an alert rule?
 
-- **The decisions** live in one pure function,
-  [`breaker.Decide`](internal/breaker/decide.go).
-- **The controller** is built on controller-runtime, with leader election,
-  Kubernetes Events and Prometheus metrics, such as
-  `flagbreaker_detection_seconds` and `flagbreaker_recovery_seconds`.
-- **The design notes,** in [docs/design.md](docs/design.md), cover the full
-  rules, every Flagsmith endpoint, the safety measures and the metrics.
-- **Tests.** 172 Go tests cover the rules, the client, webhook verification,
-  reading request counters, and whole incidents run through `Reconcile`
-  against a fake Flagsmith, including one per bug that two independent code
-  reviews found. On every
-  push to main and every pull request, CI runs them, plus an end-to-end job
-  that brings up the demo on a fresh kind cluster and runs every scenario.
-- **Where it has run.**
-  - It has run end to end on Windows 11 (Git Bash, Docker Desktop) and on
-    Ubuntu in CI.
-  - On macOS, the scripts are checked under its bash 3.2 and every image is
-    multi-arch, but it hasn't been run end to end there yet.
+| | Sees a flag flip | Acts on it | Checks recovery on the workload | Open source, works with self-hosted Flagsmith |
+|---|---|---|---|---|
+| Argo Rollouts, Flagger | No: they watch new ReplicaSets | Roll back deploys only | Yes, for deploys | Yes |
+| Alertmanager rule + Flagsmith's Grafana provider | Only through a rule per flag | No: marks Unhealthy only | No | Yes |
+| Flagsmith Release Pipelines | Only flags in a pipeline, during a wait stage | Turns the flag off and aborts the pipeline | No | Closed beta |
+| LaunchDarkly guarded rollouts | Yes | Roll back on a metric regression | On the metrics it monitors | No: commercial SaaS |
+| **Flagbreaker** | **Yes: switches, value changes, other providers' alerts** | **Switches off, or puts the value back** | **Yes: pods and requests, for `stableFor`** | **Yes** |
 
-## Limitations
+If the workload rolled out any time from 30 s before a flag change onward, Flagbreaker doesn't blame the flag; it only reports.
 
-- **Only the environment default is tracked: switching it, and changing its
-  value.** A rollout through a segment override alone, such as a `% Split`
-  segment, isn't tracked, and other providers' alerts trip a guard only while
-  the environment default is on. Values of segment overrides and multivariate
-  weights aren't tracked either.
-- **Identity overrides and experiments are never switched off.** The timeline
-  says so.
-- **Who made a change can be missing.** Flagsmith sends `FLAG_UPDATED` with
-  the state at send time, a few seconds after the change. If Flagbreaker
-  switches the flag off within those seconds, the timeline may give the
-  person's change without a name.
-- **Feature Health is a beta, and `/api/__future__` is marked experimental.**
-  The demo pins Flagsmith 2.295.2.
-- **Unlicensed self-hosted Flagsmith allows one project and one seat per
-  organisation.** So the demo uses an organisation API key, not a
-  least-privilege user.
-- **Request checking needs a counter Flagbreaker can reach.** The workload
-  must serve a Prometheus text-format counter on a port of each pod that the
-  controller can reach: no TLS, no auth, no protobuf, no named ports.
-- **The request history lives in memory.** A change seen before a
-  controller restart isn't blamed for failing requests; the pods rule still
-  applies to it. After a restart, the minute before a change holds only what
-  the pods counted since.
-- **It takes traffic.** `minRequests` requests are needed in the minute
-  before a change and in the time after it, or failing requests aren't
-  blamed. With fewer before it, they don't hold the recovery when the pods
-  trip on that change either.
-- **The limit must be above the workload's usual error rate.** Where more
-  than `maxErrorPercent` of the requests fail anyway, no change is blamed for
-  failing requests, and they don't hold the recovery when the pods trip. An
-  incident an alert caused doesn't recover while they fail; dismiss it in
-  Flagsmith.
-- **Pods are read during the check, and the controller checks one guard at
-  a time.** Pods that don't answer on the metrics port, for example behind a
-  NetworkPolicy that drops the traffic, delay every guard's checks by up to
-  3 s each time they are read, at most every 4 s per guard. `RequestsRead`
-  says why; allow the port, or remove `spec.requests` from that guard until
-  they answer.
-- **Only 5xx counts.** A wrong page served with 200, or a change that stops
-  requests from arriving at all, isn't seen.
-- **An outage elsewhere can be blamed.** If a downstream service starts
-  failing within the window of a change, the change gets the blame. Watch
-  mode, the minute-before check and Dismiss limit the damage.
-- **Segment-only rollouts are still untracked,** as above, for requests too.
+## Safety and security
 
-## Tried it?
+- **Watch by default.** It changes nothing until Flagsmith or the guard says `act`; if Flagsmith can't be read, it watches.
+- **Namespace fence.** It acts with an organisation API key, so a guard may act only on environments a cluster admin has allowed for its namespace.
+- **Never around four-eyes.** Environments that require change requests make it drop to watch.
+- **Never touches** identity overrides or experiments, and says so in the timeline.
+- **Hardened pod:** distroless non-root image, read-only root filesystem, all capabilities dropped, seccomp `RuntimeDefault`. Credentials live in a Secret; the API key is only ever sent as a header, and the Feature Health webhook path (itself a secret) is redacted from errors.
+- **Bounded reads:** webhook bodies capped at 1 MiB and verified with a constant-time HMAC compare; metrics answers capped at 8 MiB with 2–3 s timeouts, only from the guarded workload's own pods.
 
-Feedback is welcome, especially from macOS and Apple Silicon, where the demo
-hasn't run end to end yet. If something doesn't work, open an
-[issue](https://github.com/Pradyuman-aviator/flagbreaker/issues) with your OS,
-your Docker version and the last lines `up.sh` printed.
+The threat model, review method, findings and remaining risks are in [SECURITY.md](SECURITY.md).
+
+## Tests and evidence
+
+| Check | Result on 29 November 2026 | Command |
+|---|---|---|
+| Unit and controller tests, race detector | 174 test functions, all packages pass | `go test -race ./...` |
+| Statement coverage | breaker 95.8%, requests 97.9%, controller 83.5%, changes 83.3%, workload 79.5%, flagsmith 77.7%, settings 63.4% | `go test -cover ./...` |
+| `go vet`, `gofmt`, `shellcheck`, `helm lint` | clean | see [TESTING.md](TESTING.md) |
+| End to end on kind with self-hosted Flagsmith | 5 of 5 scenarios pass, locally and in CI (one earlier local run failed once in `e2e-watch`; see [TESTING.md](TESTING.md)) | `bash hack/demo/e2e-all.sh` |
+
+Every number above is reproduced in [TESTING.md](TESTING.md) with the command that produced it.
+
+## Who it is for
+
+Platform and SRE teams that self-host Flagsmith on Kubernetes and want a flag that breaks production to turn itself off, with a record of what happened, without buying a commercial feature-management suite. Adoption is one Helm release and two annotations per workload. [BUSINESS.md](BUSINESS.md) covers the users, the alternatives and a path to sustaining the project; [ROADMAP.md](ROADMAP.md) covers what comes next.
+
+## Limits
+
+- **Only the environment default is tracked.** A rollout through a segment override alone (such as a `% Split` segment) isn't.
+- **Identity overrides and experiments are never switched off.** The timeline says so.
+- **Only 5xx counts as a failed request,** from a Prometheus text counter over plain HTTP on each pod.
+- **An outage elsewhere can be blamed** if it starts within a change's window. Watch mode, the minute-before check and Dismiss limit the damage.
+- **Feature Health is a beta and `/api/__future__` is marked experimental.** The demo pins Flagsmith 2.295.2.
+- **Not yet run end to end on macOS.** It has run on Linux (Arch, Ubuntu in CI) and Windows 11 (Git Bash, Docker Desktop).
+
+The full list is in [docs/guide.md](docs/guide.md#limitations).
+
+## Documentation
+
+| Document | What's in it |
+|---|---|
+| [JUDGES.md](JUDGES.md) | Every claim, the code behind it and a command to check it |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Components, data model, sequence flows, trust boundaries, trade-offs |
+| [docs/design.md](docs/design.md) | The decision rules in full, the states, the mode resolution, the metrics |
+| [docs/guide.md](docs/guide.md) | Guarding a workload, request checking, installing, upgrading, every limitation |
+| [docs/runbook.md](docs/runbook.md) | What to do when Flagbreaker trips |
+| [INTEGRATIONS.md](INTEGRATIONS.md) | Every Flagsmith endpoint, Kubernetes API and external tool, with config and failure behaviour |
+| [API.md](API.md) | The `FlagGuard` resource, the annotations, the webhook endpoint and the metrics |
+| [DEPLOYMENT.md](DEPLOYMENT.md) | Production install, settings, upgrades, release pipeline, the project site |
+| [TESTING.md](TESTING.md) | Test strategy, commands and the recorded results |
+| [SECURITY.md](SECURITY.md) | Threat model, review method, findings and remaining risks |
+| [BUSINESS.md](BUSINESS.md) | Users, alternatives, adoption and sustainability |
+| [ROADMAP.md](ROADMAP.md) | What comes after the hackathon |
+| [CONTRIBUTING.md](CONTRIBUTING.md), [CHANGELOG.md](CHANGELOG.md) | How to contribute, and what changed in each release |
+
+Feedback is welcome, especially from macOS and Apple Silicon. If something doesn't work, open an [issue](https://github.com/Pradyuman-aviator/flagbreaker/issues) with your OS, your Docker version and the last lines `up.sh` printed.
 
 ## License
 

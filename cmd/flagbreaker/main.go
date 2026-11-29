@@ -22,6 +22,7 @@ import (
 	"github.com/Pradyuman-aviator/flagbreaker/api/v1alpha1"
 	"github.com/Pradyuman-aviator/flagbreaker/internal/changes"
 	"github.com/Pradyuman-aviator/flagbreaker/internal/controller"
+	"github.com/Pradyuman-aviator/flagbreaker/internal/dashboard"
 	"github.com/Pradyuman-aviator/flagbreaker/internal/flagsmith"
 	"github.com/Pradyuman-aviator/flagbreaker/internal/requests"
 	"github.com/Pradyuman-aviator/flagbreaker/internal/settings"
@@ -32,17 +33,17 @@ var version = "dev"
 
 func main() {
 	var (
-		flagsmithURL   string
-		settingsKey    string
-		defaultEnvKey  string
-		workloadLink   string
-		annotations    bool
-		namespaceOptIn bool
-		syncPeriod     time.Duration
-		webhookAddr    string
-		metricsAddr    string
-		probeAddr      string
-		leaderElection bool
+		flagsmithURL               string
+		settingsKey                string
+		defaultEnvKey              string
+		workloadLink               string
+		annotations                bool
+		namespaceOptIn             bool
+		syncPeriod                 time.Duration
+		webhookAddr, dashboardAddr string
+		metricsAddr                string
+		probeAddr                  string
+		leaderElection             bool
 	)
 	flag.StringVar(&flagsmithURL, "flagsmith-url", envOr("FLAGSMITH_URL", "http://flagsmith-api.flagsmith:8000"),
 		"Flagsmith API base URL, without /api/v1")
@@ -59,6 +60,7 @@ func main() {
 		"act only on Flagsmith environments that a guard's namespace lists in its flagbreaker.dev/allowed-environments annotation")
 	flag.DurationVar(&syncPeriod, "sync-period", 5*time.Second, "how often each FlagGuard is checked")
 	flag.StringVar(&webhookAddr, "webhook-bind-address", ":8082", "address for Flagsmith FLAG_UPDATED webhooks; empty disables them")
+	flag.StringVar(&dashboardAddr, "dashboard-bind-address", "", "Address of the read-only web dashboard of every FlagGuard, such as :8083; empty turns it off.")
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "address for Prometheus metrics; 0 disables them")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "address for health probes")
 	flag.BoolVar(&leaderElection, "leader-elect", true, "elect a leader, so only one replica ever changes flags")
@@ -153,6 +155,10 @@ func main() {
 		}
 	}
 
+	if dashboardAddr != "" {
+		must(mgr.Add(httpServer(dashboardAddr, dashboard.Handler(mgr.GetClient()))))
+	}
+
 	must(mgr.AddHealthzCheck("healthz", healthz.Ping))
 	must(mgr.AddReadyzCheck("readyz", healthz.Ping))
 
@@ -168,12 +174,21 @@ func main() {
 // always has an endpoint and a webhook sent just after a restart still dates
 // the change. The chart runs one replica, replaced with Recreate.
 func webhookServer(addr, secret string, store *changes.Store, r *controller.FlagGuardReconciler) manager.Runnable {
+	var mux http.ServeMux
+	run := httpServer(addr, &mux)
 	return anyReplica(func(ctx context.Context) error {
-		mux := http.NewServeMux()
 		mux.Handle("/webhooks/flagsmith", changes.Handler(secret, store, func(environment, feature int64) {
 			r.FlagChanged(ctx, environment, feature)
 		}))
-		srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second,
+		return run.Start(ctx)
+	})
+}
+
+// httpServer serves handler on addr on every replica, and stops with the
+// manager.
+func httpServer(addr string, handler http.Handler) manager.Runnable {
+	return anyReplica(func(ctx context.Context) error {
+		srv := &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 10 * time.Second,
 			ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10}
 		go func() {
 			<-ctx.Done()

@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flagbreaker · live guards</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300..800&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+:root{
+  --deep:#03190d;--mask:#052814;--mask-2:#0a3d22;
+  --trace:#22d672;--trace-hi:#5cf29b;--trace-dim:#1f7a46;--copper:#d9a35a;
+  --silk:#eef7f1;--silk-2:#b7d3c3;--silk-3:#7fa592;--fail:#ff7a6b;
+  --font:'Outfit',system-ui,sans-serif;--mono:'JetBrains Mono',ui-monospace,monospace;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+body{margin:0;font-family:var(--font);font-size:16px;line-height:1.5;color:var(--silk);background-color:var(--deep);
+  background-image:radial-gradient(1200px 800px at 30% -10%,#0d4a28 0%,transparent 70%),radial-gradient(900px 700px at 90% 40%,rgba(13,74,40,.55) 0%,transparent 70%);
+  min-height:100vh;-webkit-font-smoothing:antialiased}
+#traces{position:fixed;inset:0;width:100%;height:100%;z-index:-1;opacity:.55}
+.wrap{width:min(1280px,calc(100% - 40px));margin:0 auto}
+.nav{position:sticky;top:0;z-index:5;backdrop-filter:blur(14px) saturate(140%);-webkit-backdrop-filter:blur(14px) saturate(140%);
+  background:linear-gradient(to bottom,rgba(3,24,13,.85),rgba(3,24,13,.6));border-bottom:1px solid rgba(34,214,114,.14)}
+.nav .wrap{display:flex;align-items:center;gap:18px;height:68px}
+.brand{display:flex;align-items:center;gap:12px;font-weight:650;font-size:20px;letter-spacing:-.01em}
+.brand svg{width:26px;height:34px}
+.brand small{font:500 12px var(--mono);color:var(--trace-hi);padding:3px 10px;border-radius:999px;border:1px solid rgba(34,214,114,.35)}
+.live{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--trace);box-shadow:0 0 10px var(--trace);margin-right:6px;animation:pulse 1.6s ease-in-out infinite}
+.live.stale{background:var(--fail);box-shadow:0 0 10px var(--fail);animation:none}
+@keyframes pulse{50%{opacity:.35}}
+.counts{margin-left:auto;display:flex;gap:10px;flex-wrap:wrap}
+.count{display:inline-flex;align-items:center;gap:8px;padding:6px 14px;border-radius:999px;border:1px solid rgba(238,247,241,.18);
+  background:linear-gradient(180deg,rgba(238,247,241,.12),rgba(238,247,241,.03));font-size:14px;color:var(--silk-2)}
+.count b{font:600 15px var(--mono);color:var(--silk)}
+.count.trip b{color:var(--fail)}
+header.hero{padding:46px 0 18px}
+h1{font-size:clamp(30px,4vw,46px);font-weight:650;letter-spacing:-.02em;line-height:1.08;margin:0 0 10px}
+.lead{color:var(--silk-2);max-width:70ch;margin:0}
+.meta{margin-top:14px;font:13px var(--mono);color:var(--silk-3)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(380px,1fr));gap:22px;padding:22px 0 80px}
+@media (max-width:460px){.grid{grid-template-columns:1fr}}
+.card{border-radius:18px;overflow:hidden;background:rgba(2,16,9,.78);border:1px solid rgba(34,214,114,.22);
+  box-shadow:0 30px 80px rgba(0,0,0,.4),inset 0 1px 0 rgba(255,255,255,.05);display:flex;flex-direction:column;transition:border-color .3s,box-shadow .3s}
+.card.tripped{border-color:rgba(255,122,107,.6);box-shadow:0 0 0 1px rgba(255,122,107,.25),0 30px 80px rgba(80,0,0,.35)}
+.bar{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid rgba(34,214,114,.14);font-size:13.5px;color:var(--silk-2)}
+.dots{display:flex;gap:6px}.dots i{width:10px;height:10px;border-radius:50%;background:#234a35;display:block}
+.bar .ns{font-family:var(--mono);font-size:12.5px;color:var(--silk-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chip{margin-left:auto;font:600 12px var(--mono);padding:3px 10px;border-radius:999px;border:1px solid rgba(34,214,114,.35);color:var(--trace-hi);flex:none}
+.chip.Tripped{color:var(--fail);border-color:rgba(255,122,107,.55);background:rgba(255,122,107,.12)}
+.chip.Recovered{color:var(--silk);background:rgba(34,214,114,.2)}
+.body{padding:18px;display:grid;grid-template-columns:1fr auto;gap:6px 18px;align-items:start}
+.flag{font:600 21px var(--mono);color:var(--silk);word-break:break-all}
+.sub{grid-column:1;color:var(--silk-2);font-size:14px}
+.sub code{font-family:var(--mono);font-size:13px;color:var(--trace-hi)}
+.lever{grid-row:1/span 4;grid-column:2;margin-bottom:22px;width:54px;height:86px;border-radius:12px;background:var(--mask);border:1px solid rgba(34,214,114,.3);position:relative;
+  box-shadow:inset 0 2px 8px rgba(0,0,0,.5)}
+.lever i{position:absolute;left:7px;right:7px;height:36px;border-radius:8px;transition:top .45s cubic-bezier(.6,-.3,.4,1.4),background .3s;box-shadow:0 3px 0 rgba(0,0,0,.35)}
+.lever.on i{top:7px;background:linear-gradient(180deg,#78fab0,#22d672)}
+.lever.off i{top:41px;background:linear-gradient(180deg,#ff8f82,#c8372c)}
+.lever.unknown i{top:24px;background:#2c4a3a}
+.lever span{position:absolute;left:0;right:0;bottom:-20px;text-align:center;font:600 11px var(--mono);color:var(--silk-3)}
+.stats{grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+.stat{font:12.5px var(--mono);padding:4px 10px;border-radius:8px;background:rgba(0,0,0,.3);border:1px solid rgba(238,247,241,.08);color:var(--silk-2)}
+.stat b{color:var(--silk);font-weight:600}
+.stat.bad b{color:var(--fail)}
+.reason{grid-column:1;font-size:13.5px;color:var(--silk-3);margin-top:2px}
+.tl{list-style:none;margin:0;padding:12px 16px 16px;border-top:1px solid rgba(34,214,114,.14);display:grid;gap:8px;max-height:290px;overflow-y:auto}
+.tl li{display:grid;grid-template-columns:64px 1fr;gap:10px;font-size:13.5px;color:var(--silk-2)}
+.tl time{font:12.5px var(--mono);color:var(--silk-3);padding-top:1px}
+.tl li.bad span{color:var(--fail)}
+.tl li.good span{color:var(--trace-hi)}
+.tl .none{color:var(--silk-3);font-size:13.5px}
+.empty,.error{padding:60px 0;color:var(--silk-2);text-align:center}
+.error{color:var(--fail)}
+footer{border-top:1px solid rgba(34,214,114,.14);padding:26px 0 40px;color:var(--silk-3);font-size:13.5px}
+@media (prefers-reduced-motion:reduce){.live{animation:none}.lever i{transition:none}}
+</style>
+</head>
+<body>
+<svg id="traces" aria-hidden="true"></svg>
+<nav class="nav"><div class="wrap">
+  <div class="brand">
+    <svg viewBox="0 0 96 128" aria-hidden="true"><rect width="96" height="128" rx="14" fill="#0a3d22"/><rect x="14" y="14" width="68" height="100" rx="8" fill="#052814"/><rect x="22" y="62" width="52" height="44" rx="6" fill="#ff7a6b"/><circle cx="48" cy="34" r="7" fill="#22d672"/></svg>
+    Flagbreaker <small><span class="live" id="live"></span>live</small>
+  </div>
+  <div class="counts" id="counts"></div>
+</div></nav>
+<main class="wrap">
+  <header class="hero">
+    <h1>Every guarded flag, right now.</h1>
+    <p class="lead">What Flagsmith serves for each guarded flag, whether its workload is healthy, and every step Flagbreaker took. Read-only, refreshed every 2 seconds from the cluster.</p>
+    <div class="meta" id="meta">connecting…</div>
+  </header>
+  <section class="grid" id="grid" aria-live="polite"></section>
+</main>
+<footer><div class="wrap">Flagbreaker · a circuit breaker for Flagsmith flags on Kubernetes · Apache-2.0</div></footer>
+<script>
+(() => {
+  // Circuit traces behind the page, the same on every load.
+  const svg = document.getElementById('traces'), W = 1600, H = 900;
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('preserveAspectRatio', 'xMidYMid slice');
+  let s = 7; const r = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const pick = (a, b) => a + Math.floor(r() * (b - a + 1));
+  let paths = '';
+  for (let i = 0; i < 22; i++) {
+    const d = i % 2 ? -1 : 1; let x = d > 0 ? -10 : W + 10; const pts = [[x, pick(30, H - 30)]];
+    for (let k = 0; k < pick(2, 4); k++) { x += d * pick(80, 220); pts.push([x, pts.at(-1)[1]]); const j = (r() < .5 ? -1 : 1) * 36; pts.push([x + d * 36, pts.at(-1)[1] + j]); x += d * 36; }
+    const bright = r() < .35, e = pts.at(-1);
+    paths += `<path d="M${pts.map(p => p.join(',')).join(' L')}" fill="none" stroke="${bright ? '#22d672' : '#1f7a46'}" stroke-opacity="${bright ? .7 : .4}" stroke-width="2.4" stroke-linejoin="round"/><circle cx="${e[0]}" cy="${e[1]}" r="6" fill="#05200f" stroke="${bright ? '#22d672' : '#1f7a46'}" stroke-width="2.4"/>`;
+  }
+  svg.innerHTML = paths;
+
+  const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  const hms = t => t ? new Date(t).toISOString().slice(11, 19) : '';
+  const tone = ev => /^(Tripped|AlertFired|BlockedByChangeRequests|RestoreRefused|WatchOnly)$/.test(ev) ? 'bad' : /^(FlagSwitchedOff|FlagSwitchedOffByPerson|ValueReverted|PodsRestarted|Recovered|Restored|Rearmed)$/.test(ev) ? 'good' : '';
+  const grid = document.getElementById('grid'), meta = document.getElementById('meta'), live = document.getElementById('live'), counts = document.getElementById('counts');
+  let last = 0;
+
+  function card(g) {
+    const st = g.status || {}, phase = st.phase || 'Pending';
+    const c = el('article', 'card' + (phase === 'Tripped' ? ' tripped' : ''));
+    const bar = el('div', 'bar'); const dots = el('div', 'dots'); dots.append(el('i'), el('i'), el('i'));
+    bar.append(dots, el('span', 'ns', `${g.namespace}/${g.name}`), el('span', 'chip ' + phase, phase));
+    const body = el('div', 'body');
+    body.append(el('div', 'flag', g.flag));
+    const lever = el('div', 'lever ' + (st.flagEnabled == null ? 'unknown' : st.flagEnabled ? 'on' : 'off'));
+    lever.append(el('i'), el('span', null, st.flagEnabled == null ? '?' : st.flagEnabled ? 'ON' : 'OFF'));
+    lever.title = st.flagEnabled ? 'Flagsmith serves this flag on' : 'Flagsmith serves this flag off';
+    body.append(lever);
+    const sub = el('div', 'sub'); sub.append(`${g.workload.kind || 'Deployment'} `, el('code', null, g.workload.name), ` · ${st.environment || '…'}`);
+    body.append(sub);
+    const mode = el('div', 'sub'); mode.append('mode ', el('code', null, st.mode || 'watch')); body.append(mode);
+    if (st.modeReason) body.append(el('div', 'reason', st.modeReason));
+    const stats = el('div', 'stats');
+    if (st.flagValue && st.flagValue.value) stats.append(el('span', 'stat', `value ${st.flagValue.value}`));
+    if (st.requests) {
+      const q = st.requests, bad = q.failed > 0, s = el('span', 'stat' + (bad ? ' bad' : ''));
+      s.append('requests ', el('b', null, `${q.failed}/${q.total}`), ` failed${q.errorRate ? ' (' + q.errorRate + ')' : ''} · ${q.podsRead} pods`);
+      stats.append(s);
+    } else if (g.requests) stats.append(el('span', 'stat', 'requests: waiting for a reading'));
+    if (st.trippedAt) { const s = el('span', 'stat bad'); s.append('tripped ', el('b', null, hms(st.trippedAt))); stats.append(s); }
+    if (st.recoveredAt) { const s = el('span', 'stat'); s.append('recovered ', el('b', null, hms(st.recoveredAt))); stats.append(s); }
+    if (stats.childElementCount) body.append(stats);
+    const tl = el('ol', 'tl'); const entries = (st.timeline || []).slice(-8);
+    if (!entries.length) tl.append(el('li', 'none', 'No incidents. Armed and watching.'));
+    for (const e of entries) { const li = el('li', tone(e.event)); li.append(el('time', null, hms(e.time)), el('span', null, e.message)); tl.append(li); }
+    c.append(bar, body, tl);
+    requestAnimationFrame(() => { tl.scrollTop = tl.scrollHeight; });
+    return c;
+  }
+
+  async function tick() {
+    try {
+      const res = await fetch('api/guards', { cache: 'no-store' });
+      if (!res.ok) throw new Error(res.status);
+      const guards = await res.json();
+      grid.replaceChildren(...(guards.length ? guards.map(card) : [el('p', 'empty', 'No FlagGuards yet. Annotate a Deployment with flagbreaker.dev/flags to create one.')]));
+      const by = p => guards.filter(g => (g.status || {}).phase === p).length;
+      counts.replaceChildren(...[['guards', guards.length, ''], ['armed', by('Armed'), ''], ['tripped', by('Tripped'), 'trip'], ['recovered', by('Recovered'), '']]
+        .map(([k, v, cls]) => { const n = el('span', 'count ' + cls); n.append(el('b', null, v), k); return n; }));
+      last = Date.now(); live.classList.remove('stale');
+    } catch (e) {
+      if (!last) grid.replaceChildren(el('p', 'error', 'Can’t reach Flagbreaker. Is the port-forward running?'));
+      live.classList.add('stale');
+    }
+  }
+  setInterval(() => { meta.textContent = last ? `updated ${Math.round((Date.now() - last) / 1000)}s ago` : 'connecting…'; }, 500);
+  tick(); setInterval(tick, 2000);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="400" viewBox="0 0 1280 400" role="img" aria-label="Flagbreaker: a circuit breaker for Flagsmith flags on Kubernetes. Timeline of a real incident: switched on, 2 of 2 pods failing, switched off, recovery verified.">
+  <rect width="1280" height="400" fill="#E4E8EA"/>
+  <g font-family="Archivo, 'Helvetica Neue', Arial, sans-serif" fill="#1B2733">
+    <text x="72" y="140" font-size="64" font-weight="800" letter-spacing="-1">Flagbreaker</text>
+    <text x="72" y="196" font-size="28" fill="#4F5D69">A circuit breaker for Flagsmith flags on Kubernetes.</text>
+    <text x="72" y="236" font-size="28" fill="#4F5D69">A flag breaks the workload. It goes off. Recovery is verified.</text>
+  </g>
+  <g transform="translate(72 280)" font-family="'IBM Plex Mono', Menlo, monospace" font-size="17">
+    <rect width="600" height="84" rx="8" fill="#1F2B36"/>
+    <text x="20" y="30" fill="#E7ECEE"><tspan fill="#9FB0BC">09:34:22</tspan>  new_pricing switched on in Production</text>
+    <text x="20" y="54" fill="#FF8A80"><tspan fill="#9FB0BC">09:34:25</tspan>  2 of 2 pods failing, flag switched off</text>
+    <text x="20" y="78" fill="#8FD6A8"><tspan fill="#9FB0BC">09:34:51</tspan>  recovery verified, 23s with no crashes</text>
+  </g>
+  <g transform="translate(900 56)">
+    <rect width="288" height="288" rx="20" fill="#F6F7F4" stroke="#9AA6AF"/>
+    <rect x="94" y="36" width="100" height="216" rx="12" fill="#2A3642"/>
+    <rect x="108" y="136" width="72" height="100" rx="8" fill="#B3261E"/>
+    <rect x="124" y="182" width="40" height="6" rx="3" fill="#F6F7F4" opacity=".6"/>
+    <text x="144" y="80" font-family="Archivo, Arial, sans-serif" font-size="20" font-weight="800" fill="#F6F7F4" text-anchor="middle">ON</text>
+    <text x="144" y="272" font-family="Archivo, Arial, sans-serif" font-size="15" font-weight="700" fill="#B3261E" text-anchor="middle">TRIPPED</text>
+  </g>
+</svg>

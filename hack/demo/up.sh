@@ -108,6 +108,7 @@ log "installing Flagbreaker from charts/flagbreaker"
   --namespace flagbreaker-system --create-namespace \
   -f "$(native_path "$DEMO_DIR/flagbreaker-values.yaml")" \
   --set image.repository=flagbreaker --set image.tag=dev --set image.pullPolicy=Never \
+  --set dashboard.enabled=true \
   --wait --timeout 5m
 # A rebuilt image has the same tag, so restart to pick it up.
 "$KUBECTL" rollout restart deployment/flagbreaker -n flagbreaker-system >/dev/null
@@ -145,6 +146,7 @@ cat <<EOF
   The shop:            $shop
 
   Watch it live:       bash hack/demo/watch.sh      (flags, pods, guards and Feature Health, refreshed)
+  Live dashboard:      bash hack/demo/dashboard.sh  (every guard in the browser, at http://localhost:${DASHBOARD_PORT})
   Break it:            bash hack/demo/break.sh      (switches new_pricing on, as a person would)
   Fail payments:       bash hack/demo/break.sh new_payments (the pods stay up)
   Fire an alert:       bash hack/demo/alert.sh fire (Grafana alert for express_checkout)

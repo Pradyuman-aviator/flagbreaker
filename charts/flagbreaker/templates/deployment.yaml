@@ -54,6 +54,9 @@ spec:
             - {{ printf "--sync-period=%v" .Values.syncPeriod | quote }}
             - {{ printf "--webhook-bind-address=%s" (ternary (printf ":%v" .Values.webhook.port) "" .Values.webhook.enabled) | quote }}
             - {{ printf "--annotations=%v" .Values.annotations.enabled | quote }}
+            {{- if (.Values.dashboard).enabled }}
+            - {{ printf "--dashboard-bind-address=:%v" ((.Values.dashboard).port | default 8083) | quote }}
+            {{- end }}
             - {{ printf "--require-namespace-opt-in=%v" .Values.security.requireNamespaceOptIn | quote }}
             {{- with .Values.workloadLinkTemplate }}
             - {{ printf "--workload-link-template=%s" . | quote }}
@@ -77,6 +80,9 @@ spec:
             - {name: probes, containerPort: 8081}
             {{- if .Values.webhook.enabled }}
             - {name: webhook, containerPort: {{ .Values.webhook.port }}}
+            {{- end }}
+            {{- if (.Values.dashboard).enabled }}
+            - {name: dashboard, containerPort: {{ (.Values.dashboard).port | default 8083 }}}
             {{- end }}
           livenessProbe:
             httpGet: {path: /healthz, port: probes}
