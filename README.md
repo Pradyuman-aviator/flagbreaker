@@ -8,7 +8,7 @@
 
 When a workload breaks right after a flag is switched on or given a new remote config value, Flagbreaker reports it to Flagsmith Feature Health, switches the flag off (or puts the previous value back), restarts the crashed pods and confirms on the cluster that the workload recovered. It is an open-source operator for teams that self-host Flagsmith, and it closes the gap between "Flagsmith knows the flag is unhealthy" and "someone actually turned it off".
 
-<img src="docs/img/banner.svg" width="100%" alt="Flagbreaker banner: a real incident timeline, switched on, pods failing, switched off, recovery verified">
+<img src="docs/img/banner.png" width="100%" alt="Flagbreaker: a circuit breaker for Flagsmith flags, on Kubernetes. Built on open-source Flagsmith.">
 
 [![ci](https://github.com/Pradyuman-aviator/flagbreaker/actions/workflows/ci.yml/badge.svg)](https://github.com/Pradyuman-aviator/flagbreaker/actions/workflows/ci.yml)
 [![release](https://github.com/Pradyuman-aviator/flagbreaker/actions/workflows/release.yml/badge.svg)](https://github.com/Pradyuman-aviator/flagbreaker/actions/workflows/release.yml)
@@ -34,8 +34,37 @@ When a workload breaks right after a flag is switched on or given a new remote c
 | **174** Go test functions, race detector on | Whole incidents run through `Reconcile` against a fake Flagsmith | `go test -race ./...` |
 | **5** end-to-end scenarios on a fresh kind cluster with self-hosted Flagsmith, on every push | [`ci.yml`](.github/workflows/ci.yml) | [CI runs](https://github.com/Pradyuman-aviator/flagbreaker/actions/workflows/ci.yml), or `bash hack/demo/e2e-all.sh` |
 
+## Seen in real Flagsmith
+
+These are screenshots, not mock-ups. They were captured on 29 November 2026 from the demo cluster (kind, self-hosted Flagsmith 2.295.2) while the incidents ran. `bash hack/demo/up.sh` builds the same setup on your machine.
+
+**1. A flag that crashes pods.** An engineer switches `new_pricing` on in Flagsmith. The shop goes down, Flagbreaker trips, switches the flag off, restarts the crashed pods and verifies the recovery.
+
+| Switched on in Flagsmith | The shop, seconds later |
+|---|---|
+| <img src="docs/img/flagsmith-toggle.png" alt="Flagsmith's Toggle Feature dialog turning new_pricing on for Production"> | <img src="docs/img/shop-down.png" alt="The browser can't reach the demo shop: the connection was reset"> |
+
+| Flagbreaker trips | Recovery verified, 26 s later |
+|---|---|
+| <img src="docs/img/dashboard-tripped.png" alt="Flagbreaker dashboard: new_pricing Tripped, 2 of 2 pods started failing 1s after the switch-on, flag switched off, pods restarted"> | <img src="docs/img/dashboard-recovered.png" alt="Flagbreaker dashboard: new_pricing Recovered, all 2 pods ready with no new crashes for 24s"> |
+
+**2. Requests fail while every pod stays up.** `new_payments` makes every payment return HTTP 500. No pod crashes, so a readiness check sees nothing. Flagbreaker reads each pod's request counter, trips, and reports to Flagsmith Feature Health, where the flag shows as Unhealthy with Flagbreaker's report.
+
+| The shop | Flagsmith's Health tab for the flag |
+|---|---|
+| <img src="docs/img/shop-payment-failed.png" alt="Demo shop: Payment failed, HTTP 500, payment provider new (new_payments)"> | <img src="docs/img/flagsmith-feature-health.png" alt="Flagsmith Health tab for new_payments: an unhealthy event from Flagbreaker saying requests to the workload started failing after this flag changed, so Flagbreaker switched the flag off"> |
+
+**3. A bad remote config value.** `checkout_config` gets a tax rate the shop can't parse. Flagbreaker leaves the flag on and puts the previous value back.
+
+| The bad value, typed into Flagsmith | Afterwards: `{"tax_rate": 0.08}` again, flag still on |
+|---|---|
+| <img src="docs/img/flagsmith-bad-value.png" alt="Flagsmith's Edit Feature panel for checkout_config with the value tax_rate 8%"> | <img src="docs/img/flagsmith-value-restored.png" alt="Flagsmith's Features page: checkout_config is on with the value tax_rate 0.08"> |
+
+The full timelines for these and two more incidents are under [Real incidents](#real-incidents).
+
 ## Contents
 
+- [Seen in real Flagsmith](#seen-in-real-flagsmith)
 - [For judges](#for-judges)
 - [The problem](#the-problem)
 - [What Flagbreaker does](#what-flagbreaker-does)
@@ -49,7 +78,6 @@ When a workload breaks right after a flag is switched on or given a new remote c
 - [Safety and security](#safety-and-security)
 - [Tests and evidence](#tests-and-evidence)
 - [Who it is for](#who-it-is-for)
-- [Limits](#limits)
 - [Documentation](#documentation)
 
 ## For judges
@@ -95,6 +123,8 @@ Out of the box it only **watches**: it reports and changes nothing. A flag is sw
 ## Real incidents
 
 All five come from one passing run of `bash hack/demo/e2e-all.sh` on a laptop (kind, self-hosted Flagsmith 2.295.2) on 29 November 2026, copied from its output, not typed; times are UTC. The same scenarios pass in [CI](https://github.com/Pradyuman-aviator/flagbreaker/actions/workflows/ci.yml) on every push. Each is the guard's `status.timeline`, which Flagsmith's Health tab also shows.
+
+<img src="docs/img/diagram-timing.png" width="100%" alt="Measured in that run: pods crash, detected in 3 s, recovered 26 s after the switch-off; bad config value, 4 s and 25 s; requests fail while pods stay up, 8 s and 24 s; another provider's alert, 5 s and 30 s. The fix itself took 0 s after detection in all four.">
 
 <details open>
 <summary><b>Pods crash</b>: <code>new_pricing</code> makes the shop exit</summary>
@@ -178,6 +208,8 @@ Every endpoint, its purpose and its auth is listed in [INTEGRATIONS.md](INTEGRAT
 
 ## How it works
 
+<img src="docs/img/diagram-loop.png" width="100%" alt="The loop, every few seconds: notice a signed Flagsmith webhook, watch pods, rollouts and request counters, decide, act by switching the flag off and reading it back, verify that pods are ready and requests healthy, then report Healthy.">
+
 1. **A person changes a flag** in the Flagsmith dashboard: switches `new_pricing` on, or edits `checkout_config`.
 2. **Flagbreaker notices.** A signed `FLAG_UPDATED` webhook says when and by whom; polling every 5 s catches it if the webhook doesn't arrive.
 3. **It watches the workload** the flag is guarded on: each pod's state, its ReplicaSet (to tell a flag change from a deploy), and, with `spec.requests`, each pod's request counter.
@@ -190,32 +222,7 @@ Every step is written to the `FlagGuard`'s `status.timeline`, to Kubernetes Even
 
 ## Architecture
 
-```mermaid
-flowchart LR
-  subgraph Flagsmith["Self-hosted Flagsmith"]
-    F[Flags and remote config<br/>/api/__future__]
-    W[FLAG_UPDATED webhooks<br/>HMAC-SHA256]
-    H[Feature Health<br/>Webhook and Grafana providers]
-    S[flagbreaker_* settings<br/>read with the Go SDK]
-  end
-  subgraph Cluster["Kubernetes"]
-    G[FlagGuard<br/>custom resource]
-    P[Pods, ReplicaSets,<br/>ControllerRevisions]
-    R[Each pod's /metrics<br/>request counter]
-    C{{Flagbreaker controller<br/>breaker.Decide}}
-  end
-  F --> C
-  W --> C
-  H --> C
-  S --> C
-  G --> C
-  P --> C
-  R --> C
-  C -->|switch off / put value back| F
-  C -->|Unhealthy / Healthy| H
-  C -->|restart crashed pods| P
-  C -->|status, timeline, Events, metrics| G
-```
+<img src="docs/img/diagram-architecture.png" width="100%" alt="Architecture: the Flagbreaker controller sits between self-hosted Flagsmith (flags and remote config, signed FLAG_UPDATED webhooks, Feature Health, flagbreaker_* settings) and Kubernetes (FlagGuard, workload pods, each pod's /metrics). It reads from all of them, switches a bad flag off or puts the previous value back, reports to Feature Health, restarts crashed pods and writes a timeline.">
 
 ```mermaid
 sequenceDiagram
@@ -362,17 +369,6 @@ Every number above is reproduced in [TESTING.md](TESTING.md) with the command th
 ## Who it is for
 
 Platform and SRE teams that self-host Flagsmith on Kubernetes and want a flag that breaks production to turn itself off, with a record of what happened, without buying a commercial feature-management suite. Adoption is one Helm release and two annotations per workload. [BUSINESS.md](BUSINESS.md) covers the users, the alternatives and a path to sustaining the project; [ROADMAP.md](ROADMAP.md) covers what comes next.
-
-## Limits
-
-- **Only the environment default is tracked.** A rollout through a segment override alone (such as a `% Split` segment) isn't.
-- **Identity overrides and experiments are never switched off.** The timeline says so.
-- **Only 5xx counts as a failed request,** from a Prometheus text counter over plain HTTP on each pod.
-- **An outage elsewhere can be blamed** if it starts within a change's window. Watch mode, the minute-before check and Dismiss limit the damage.
-- **Feature Health is a beta and `/api/__future__` is marked experimental.** The demo pins Flagsmith 2.295.2.
-- **Not yet run end to end on macOS.** It has run on Linux (Arch, Ubuntu in CI) and Windows 11 (Git Bash, Docker Desktop).
-
-The full list is in [docs/guide.md](docs/guide.md#limitations).
 
 ## Documentation
 

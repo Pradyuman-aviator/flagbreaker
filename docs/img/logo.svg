@@ -1,7 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="96" height="128" viewBox="0 0 96 128" role="img" aria-label="Flagbreaker logo: a tripped circuit breaker">
-  <rect width="96" height="128" rx="14" fill="#1B2733"/>
-  <rect x="14" y="14" width="68" height="100" rx="8" fill="#2A3642"/>
-  <rect x="22" y="62" width="52" height="44" rx="6" fill="#B3261E"/>
-  <rect x="32" y="82" width="32" height="5" rx="2.5" fill="#F6F7F4" opacity=".6"/>
-  <circle cx="48" cy="34" r="7" fill="#2E7D4F"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="128" viewBox="0 0 96 128" role="img" aria-label="Flagbreaker logo: a breaker switch">
+  <rect width="96" height="128" rx="14" fill="#0a3d22" stroke="#22d672" stroke-opacity=".5" stroke-width="2"/>
+  <rect x="14" y="14" width="68" height="100" rx="8" fill="#052814"/>
+  <rect x="22" y="22" width="52" height="44" rx="6" fill="#22d672"/>
 </svg>
